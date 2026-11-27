@@ -302,7 +302,10 @@ class ControllerManager:
         # count of unchanged evaluations folded away since it. Manager
         # memory only (no Store field, no config option): a rebuild or a
         # restart starts empty, so the first evaluation finds the last
-        # logged decision unknown and always logs. Deliberately NOT merged
+        # logged decision unknown and always logs — and so does the cycle
+        # after a FAILED write (log_cycle → False clears the ledger
+        # wholesale, F-654: rows the disk never received must re-log on
+        # the next cycle, not fold away). Deliberately NOT merged
         # into last_results — that dict is rewritten by the evaluate pass
         # before _apply_log_fold runs, so the previous decision must live
         # where the rewrite cannot clobber it (state pairing: initialized
@@ -824,7 +827,13 @@ class ControllerManager:
                 snap_events
             ) + self._snapshot_log_records(restep_snaps)
             if records or snap_records:
-                await self.logger.log_cycle(records + snap_records)
+                if not await self.logger.log_cycle(records + snap_records):
+                    # F-654: the rows never reached disk — clear the ledger
+                    # so the next cycle re-logs them (the same
+                    # unknown-last-decision contract as a rebuild) instead
+                    # of folding the retry away; decision_log keeps
+                    # ERROR-logging on every attempt until the disk heals.
+                    self._log_fold.clear()
 
     async def _persist_flag_states(self) -> None:
         """Persist flag verdicts via the hub (survives reloads/restarts)."""
@@ -1378,7 +1387,11 @@ class ControllerManager:
                 snap_events
             ) + self._snapshot_log_records(restep_snaps)
             if records or snap_records:
-                await self.logger.log_cycle(records + snap_records)
+                if not await self.logger.log_cycle(records + snap_records):
+                    # F-654: same ledger reset as the trigger cycle — the
+                    # trial run only folds like every other entrance while
+                    # its rows actually land on disk.
+                    self._log_fold.clear()
 
         self._rearm_for_wakeup()
         return {"outputs": outputs, "conditions": conditions}
@@ -1514,7 +1527,9 @@ class ControllerManager:
                     snap_events
                 ) + self._snapshot_log_records(restep_snaps)
                 if logged or snap_records:
-                    await self.logger.log_cycle(
+                    if not await self.logger.log_cycle(
                         ([logged] if logged else []) + snap_records
-                    )
-            self._rearm_for_wakeup()
+                    ):
+                        # F-654: same ledger reset as the other entrances
+                        self._log_fold.clear()
+                self._rearm_for_wakeup()
