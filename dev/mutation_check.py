@@ -25,6 +25,14 @@ credit (dispatch kill — the trip engine segment's existing wakeup pins
 assert since+hours / next local midnight since 0.16.0, so no new smoke
 assertions were needed), M15 = F-643 the service call's last_flip
 supply, M16 = F-641 the ①n judge's literal constant-true contributor.
+
+Round 7 (R2-fix, WHA-FOLD-126): M16's anchor follows the rescoped ①n
+literal branch (F-661: a `for` literal is DELAYED constant-true — the
+same red pin set catches it), M17/M18 = F-662 the failed-write ledger
+clear at the details/service entrances, M19 = F-660 the service
+entrance's unconditional wakeup re-arm, M20 = F-661 the signal-anchor
+branch (GROUP_TYPES-gated pass-through True), M21 = F-661 the
+initial-true reset-less flag branch.
 """
 
 from __future__ import annotations
@@ -211,13 +219,76 @@ MUTATIONS = [
         "must write last_flip",
     ),
     (
-        "M16 F-641: the ①n judge ignores literal constant-true leaves again",
+        "M16 F-661: the ①n judge ignores constant-true literals again",
         CC / "schema.py",
-        '        return not cond.get("for")',
-        '        return False  # M16: literal contributors unrecognized again',
+        "        # re-merge them).\n        return True",
+        "        # re-merge them).\n"
+        "        return False  # M16: literal contributors unrecognized again",
         "smoke",
         [],
         "arms the start like a cooldown member",
+    ),
+    (
+        "M17 F-662: failed write leaves the details-entry ledger advanced",
+        CC / "controller.py",
+        "                    self._log_fold.clear()\n"
+        "\n"
+        "        self._rearm_for_wakeup()",
+        "                    pass  # M17: ledger survives failed writes\n"
+        "\n"
+        "        self._rearm_for_wakeup()",
+        "smoke",
+        [],
+        "must clear the fold ledger",
+    ),
+    (
+        "M18 F-662: failed write leaves the service-entry ledger advanced",
+        CC / "controller.py",
+        "                        # F-654: same ledger reset as the other entrances\n"
+        "                        self._log_fold.clear()",
+        "                        # F-654: same ledger reset as the other entrances\n"
+        "                        pass  # M18: ledger survives failed writes",
+        "smoke",
+        [],
+        "must clear the fold ledger",
+    ),
+    (
+        "M19 F-660: service entrance skips the wakeup re-arm again",
+        CC / "controller.py",
+        "            # channel).\n"
+        "            self._rearm_for_wakeup()",
+        "            # channel).\n"
+        "            pass  # M19: service entrance skips wakeup re-arm",
+        "smoke",
+        [],
+        "must re-arm the wakeup handle",
+    ),
+    (
+        "M20 F-661: signal-anchored groups lose their pass-through arm",
+        CC / "schema.py",
+        "        # too, so a nested signal-anchored group also lands here.\n"
+        "        return True",
+        "        # too, so a nested signal-anchored group also lands here.\n"
+        "        return False  # M20: signal anchors unrecognized again",
+        "smoke",
+        [],
+        "anchored to the triggers is a pass-through True",
+    ),
+    (
+        "M21 F-661: initial-true reset-less flags lose their arm",
+        CC / "schema.py",
+        "        # start that is constant true IMMEDIATELY — the most direct\n"
+        "        # shape in this family.\n"
+        "        return (\n"
+        "            bool(cond.get(CONF_INITIAL, False))\n"
+        "            and not cond.get(CONF_RESET_CONDITIONS)\n"
+        "        )",
+        "        # start that is constant true IMMEDIATELY — the most direct\n"
+        "        # shape in this family.\n"
+        "        return False  # M21: initial-true flags unrecognized again",
+        "smoke",
+        [],
+        "initial=true and no reset is constant true",
     ),
 ]
 

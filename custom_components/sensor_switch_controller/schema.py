@@ -1329,15 +1329,32 @@ def _reachable_from_chains(
 def _start_armed_by_cooldown(
     start_ref: str,
     by_id: dict[str, dict],
+    signal_covered: set[str] | None = None,
     _path: frozenset = frozenset(),
 ) -> bool:
-    """R1#3: True when a duration's start subtree is composed ONLY of
-    cooldowns — the cooldown itself, and/or AND/OR groups whose members all
-    satisfy the same predicate (``_path`` guards a pathological cycle and
-    keeps diamond-shared members honest per walk). A NOT group or any other
-    leaf type makes the subtree impure — the cooldown then shares the start
+    """R1#3: True when a duration's start subtree will arm WITHOUT any
+    live signal, eventually — composed of constant-true contributors only
+    (the cooldown itself, constant leaves, signal-anchored groups,
+    disabled nodes, and/or AND/OR groups whose members all satisfy the
+    same predicate; ``_path`` guards a pathological cycle and keeps
+    diamond-shared members honest per walk). A NOT group or any other
+    leaf type makes the subtree impure — the start then shares its
     verdict with live signals, which is the legitimate on-branch arming
     shape face ① deliberately stopped warning about.
+
+    The QUESTION this judge answers is "will the start arm without a
+    live signal, eventually": a pure-cooldown start arms at cold start
+    (no flip history → True), a windowless literal arms on cycle one, a
+    ``for`` literal arms when its window elapses (delayed constant-true,
+    F-661), a signal-anchored group passes through True immediately, and
+    an initial=true reset-less flag arms at the first flag step. That is
+    a DIFFERENT question from "can this be proven true right now" — the
+    latter is what the engine's static judge (_static_verdict,
+    condition_engine:712-716) and _flag_branch_verdict answer, and their
+    "``for`` = not provably true" convention serves THEIR consumers
+    (flag branch verdicts, countdown credit). The two conventions are
+    two questions on purpose (F-661 overturned the R1-fix borrowed
+    analogy here); do not re-merge them.
 
     DISABLED nodes count as True contributors (R1#5): the engine
     short-circuits them to True (condition_engine._evaluate_id), so an
@@ -1346,17 +1363,24 @@ def _start_armed_by_cooldown(
     skip-then-empty→False shape silently exempted it from every warning
     face. Merge follows the group's OWN polarity (F-556): an AND holds
     only when every member arms (all), but an OR already reads True at
-    cold start from ONE True-dominating member (a cooldown or a disabled
-    node), so any() is the honest predicate.
+    cold start from ONE True-dominating member (a cooldown, a constant
+    leaf, a signal anchor, ...), so any() is the honest predicate.
 
-    LITERAL leaves join as True contributors when they carry no ``for``
-    window (F-641): the engine evaluates them True on every cycle
-    (condition_engine._evaluate_leaf returns True unconditionally), so an
-    OR[literal, live leaf] start is constant-true at cold start exactly
-    like a cooldown member. A ``for`` window mutes the literal through its
-    first N seconds (the generic _apply_for path), so it is not provably
-    true and does not arm — same convention as the engine's static judge
-    (condition_engine._static_verdict) and _flag_branch_verdict."""
+    LITERAL leaves arm unconditionally (F-641, rescoped F-661): the
+    engine evaluates them True on every cycle (condition_engine.
+    _evaluate_leaf returns True unconditionally), and a ``for`` window
+    only DELAYS that — the literal never reads False, so its FOR timer
+    can never pop (see the branch comment).
+
+    SIGNAL-ANCHORED groups arm unconditionally (F-661): the engine
+    passes trigger-logic groups through as True without inspecting
+    members (empty included); ``signal_covered`` — the trigger routes'
+    raw id set, same parameter pattern as _flag_branch_verdict (F-631) —
+    is gated by GROUP_TYPES so signal-covered LIVE leaves stay silent.
+
+    FLAGS arm when initial=true with no reset members (F-661); the
+    reset-member and set-arm-only residual shapes stay in the shortcut
+    comment (they need constant-FALSE / recursive knowledge)."""
     cond = by_id.get(start_ref)
     if not cond or start_ref in _path:
         return False
@@ -1367,21 +1391,70 @@ def _start_armed_by_cooldown(
     if ctype == COND_COOLDOWN:
         return True
     if ctype == COND_LITERAL:
-        # F-641: constant leaves evaluate True on every cycle
-        # (condition_engine._evaluate_leaf:1403-1407) — a provably-true
-        # contributor like a cooldown. A `for` window reads False for the
-        # first N seconds (generic _apply_for path), so only a windowless
-        # literal arms (same convention as the engine's static judge,
-        # condition_engine:712-716, and _flag_branch_verdict below).
-        return not cond.get("for")
+        # F-641, rescoped F-661 (0.17.0 R2-fix): constant leaves evaluate
+        # True on every cycle (condition_engine._evaluate_leaf:1403-1407).
+        # WITH a `for` window they are DELAYED constant-true: the literal
+        # never reads False, so the generic _apply_for path (condition_
+        # engine:1565-1582) starts its timer on the first cycle and can
+        # never pop it — after N seconds the start is permanently true,
+        # the same delayed off-polarity trap as a pure cooldown (and
+        # next_wakeup offers its edges, condition_engine:772-789). This
+        # judge asks "will the start eventually arm WITHOUT a live
+        # signal", NOT "can it be proven true right now": the latter is
+        # _static_verdict's (condition_engine:712-716) and _flag_branch_
+        # verdict's question, whose "for = not provable" convention
+        # serves THEIR consumers — two questions, two conventions (do not
+        # re-merge them).
+        return True
+    if (
+        ctype in GROUP_TYPES
+        and signal_covered
+        and start_ref in signal_covered
+    ):
+        # F-661 (0.17.0 R2-fix): a group wired as a TRIGGER-SIGNAL anchor
+        # is a merger, not a gate — the engine passes signal_group_ids
+        # members through unconditionally (condition_engine._evaluate_cond
+        # :1069-1074 returns True without inspecting members, empty
+        # included). As a duration start that is constant true from the
+        # first cycle, so neither the empty-group False below nor the
+        # member merge may run for it. The GROUP_TYPES gate is the
+        # false-alarm dam: signal_covered also carries plain trigger-route
+        # LEAVES (a state leaf with a signal line is a live signal), and
+        # without the gate those would warn on the legitimate arming
+        # shape — same signal_covered parameter pattern as
+        # _flag_branch_verdict (F-631). Recursive walks receive the set
+        # too, so a nested signal-anchored group also lands here.
+        return True
+    if ctype == COND_FLAG:
+        # F-661 (0.17.0 R2-fix): a flag with initial=true and NO reset
+        # members is constant true from the first flag step on — the step
+        # seeds old at initial and keeps `new = True if set_met else old`
+        # (no reset member can ever clear it,
+        # condition_engine.step_flags:295-311), and the latched read
+        # (:1112-1118) falls back to the same initial. As a duration
+        # start that is constant true IMMEDIATELY — the most direct
+        # shape in this family.
+        return (
+            bool(cond.get(CONF_INITIAL, False))
+            and not cond.get(CONF_RESET_CONDITIONS)
+        )
     if ctype not in (COND_AND, COND_OR):
-        # shortcut: NOT-polarity constant-true shapes (NOT[empty group] is
-        # runtime-constant True — the engine evaluates an empty group False
-        # and NOT passes only when no member is true) are not recognized
-        # here: closing them needs constant-FALSE knowledge (a NOT arms
-        # only when every member is a constant-False contributor), i.e. a
-        # tri-state version of this predicate. Upgrade when a real config
-        # shows the shape.
+        # shortcut: constant-true shapes kept OUT of this predicate, each
+        # needing knowledge this boolean walk does not have (ledger: next
+        # WHA review batch, upgrade when a real config shows the shape):
+        # - NOT-polarity constant-true shapes (NOT[empty group] is
+        #   runtime-constant True — the engine evaluates an empty group
+        #   False and NOT passes only when no member is true; F-641
+        #   residual): closing them needs constant-FALSE knowledge (a NOT
+        #   arms only when every member is a constant-False contributor),
+        #   i.e. a tri-state version of this predicate.
+        # - flag WITH a reset member, initial=true (F-661 c1 boundary):
+        #   the reset contributor may itself be constantly false, which
+        #   would make the latch constant true — same constant-FALSE
+        #   knowledge gap.
+        # - flag with initial=false whose set arms are ALL constant-true
+        #   (latches True on the first step; F-661 c2): needs a recursive
+        #   constant-true walk over the set members.
         return False
     members = [
         m
@@ -1399,8 +1472,14 @@ def _start_armed_by_cooldown(
     # "OR[cooldown, live leaf]" save silently while the delayed off-polarity
     # trap stayed live. Disabled members join as True (R1#5).
     if ctype == COND_OR:
-        return any(_start_armed_by_cooldown(m, by_id, path) for m in members)
-    return all(_start_armed_by_cooldown(m, by_id, path) for m in members)
+        return any(
+            _start_armed_by_cooldown(m, by_id, signal_covered, path)
+            for m in members
+        )
+    return all(
+        _start_armed_by_cooldown(m, by_id, signal_covered, path)
+        for m in members
+    )
 
 
 def _countdown_can_start(
@@ -1638,16 +1717,18 @@ def _warn_static_hazards(
                 continue
             start_ref = dur.get(CONF_START)
             if not isinstance(start_ref, str) or not _start_armed_by_cooldown(
-                start_ref, by_id
+                start_ref, by_id, signal_covered
             ):
                 continue
             _LOGGER.warning(
                 "输出「%s」的 off 链持续条件「%s」的 start 恒真化（直接、经"
-                "纯冷却组，或组内常量真成员占优——冷却冷启动无翻转史恒为 True、"
-                "停用成员被引擎短路恒为 True、无常量窗口（for）的常量叶每拍恒"
-                "为 True，OR 组混入任一即占优、AND 组需全"
-                "部）：持续门 N 秒后自行放行，而输出已处于 off 时 off 判定不产"
-                "生新翻转记录，start 将永远恒 True 并以 off 优先永久压制 on "
+                "纯冷却组，或组内恒真成员占优——冷却冷启动无翻转史恒为 True、"
+                "停用成员被引擎短路恒为 True、常量叶每拍恒为 True（带常量窗口"
+                " for 的满窗后延迟恒真，同陷阱的延迟版）、initial 为真且无复位"
+                "的旗标恒为 True、作为触发器信号锚点的组被引擎合并器恒放行"
+                "（空组同然），OR 组混入任一恒真成员即占优、AND 组需全部成员"
+                "恒真）：持续门 N 秒后自行放行，而输出已处于 off 时 off 判定不"
+                "产生新翻转记录，start 将永远恒 True 并以 off 优先永久压制 on "
                 "链——与直接挂 off 链同型的延迟版陷阱，请把冷却挂 on 链或让 "
                 "start 判据离不开活信号",
                 out_label,
