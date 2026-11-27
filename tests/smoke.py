@@ -3784,6 +3784,98 @@ async def main():
     assert _log_tail(recs_fv, "ctrl_foldsv") == [], "service-entry repeat must fold"
     assert mgr_fv._log_fold[fold_out] == ("on", 1), mgr_fv._log_fold
     mgr_fv.async_unload()
+    # F-662 (0.17.0 R2-fix): the failed-write ledger clear must hold at ALL
+    # THREE entrances — the F-654 pin (mgr_ff above) only walks entry 1, and
+    # M13's anchor text uniquely matches that clear, so deleting the clear
+    # at entries 2/3 left smoke + all mutations green. Same guard-file
+    # trick, distinct manager ids + guard names (no ledger cross-talk).
+    fe_h = _Hass()
+    mgr_fe = ControllerManager(fe_h, "ctrl_foldfe", fold_cfg)
+    await mgr_fe.async_setup()
+    mgr_fe.register_entity(fold_out, _Entity("switch.fold"))
+    _fe_guard = Path("/tmp/sensor_switch_controller_logs/ctrl_foldfe_guard")
+    _fe_guard.write_text("", encoding="utf-8")  # an existing FILE blocks makedirs
+    _fe_dir = mgr_fe.logger.log_dir
+    mgr_fe.logger.log_dir = str(_fe_guard)
+    mgr_fe.logger._dir_ready = False
+    recs_fe = _log_cycles("ctrl_foldfe")
+    await mgr_fe.async_evaluate_with_details()  # decision on, write FAILS
+    assert mgr_fe._log_fold == {}, (
+        "a failed details-entry write must clear the fold ledger (F-662): %r"
+        % (mgr_fe._log_fold,)
+    )
+    mgr_fe.logger.log_dir = _fe_dir  # heal: the retry re-logs from scratch
+    mgr_fe.logger._dir_ready = False
+    await mgr_fe.async_evaluate_with_details()
+    rows_fe = _log_tail(recs_fe, "ctrl_foldfe")
+    assert len(rows_fe) == 1 and rows_fe[0]["decision"] == "on", rows_fe
+    assert rows_fe[0]["applied"] is False and rows_fe[0]["folded"] == 0, (
+        "the details-entry retry after a failed write must re-log (folded=0): %r"
+        % (rows_fe,)
+    )
+    mgr_fe.async_unload()
+    _fe_guard.unlink()
+    fv2_h = _Hass()
+    mgr_fv2 = ControllerManager(fv2_h, "ctrl_foldfv2", fold_cfg)
+    await mgr_fv2.async_setup()
+    mgr_fv2.register_entity(fold_out, _Entity("switch.fold"))
+    _fv2_guard = Path("/tmp/sensor_switch_controller_logs/ctrl_foldfv2_guard")
+    _fv2_guard.write_text("", encoding="utf-8")  # an existing FILE blocks makedirs
+    _fv2_dir = mgr_fv2.logger.log_dir
+    mgr_fv2.logger.log_dir = str(_fv2_guard)
+    mgr_fv2.logger._dir_ready = False
+    recs_fv2 = _log_cycles("ctrl_foldfv2")
+    await mgr_fv2.async_evaluate_output(fold_out)  # decision on, write FAILS
+    assert mgr_fv2._log_fold == {}, (
+        "a failed service-entry write must clear the fold ledger (F-662): %r"
+        % (mgr_fv2._log_fold,)
+    )
+    mgr_fv2.logger.log_dir = _fv2_dir  # heal: the retry re-logs from scratch
+    mgr_fv2.logger._dir_ready = False
+    await mgr_fv2.async_evaluate_output(fold_out)
+    rows_fv2 = _log_tail(recs_fv2, "ctrl_foldfv2")
+    assert len(rows_fv2) == 1 and rows_fv2[0]["decision"] == "on", rows_fv2
+    assert rows_fv2[0]["applied"] is False and rows_fv2[0]["folded"] == 0, (
+        "the service-entry retry after a failed write must re-log (folded=0): %r"
+        % (rows_fv2,)
+    )
+    mgr_fv2.async_unload()
+    _fv2_guard.unlink()
+    # F-660 (0.17.0 R2-fix): the service entrance must re-arm the wakeup
+    # UNCONDITIONALLY — R1-fix had moved _rearm_for_wakeup inside
+    # `if self.logging_enabled:`, so a logging-off controller that started
+    # a duration timer through force_evaluate never woke itself at expiry.
+    # A live state leaf arms the 60s duration on the first service
+    # evaluation (engine _evaluate_duration records the timer), so
+    # next_wakeup has a pending offer and the re-arm must install the
+    # point-in-time handle. M19 kills the re-arm line itself.
+    wk_leaf = "cond_" + ("de" * 16)
+    wk_dur = "cond_" + ("ed" * 16)
+    wk_out = "ssc_" + ("1f" * 16)
+    wk_cfg = {
+        "name": "wakeup", "enabled": True, "logging_enabled": False,
+        "triggers": [{"id": "trg_" + "5" * 32, "type": "state",
+                      "entity_id": "switch.c",
+                      "routes": {"conditions": [wk_leaf]}}],
+        "conditions": [
+            {"id": wk_leaf, "type": "state", "entity_id": "switch.c",
+             "state": "on"},
+            {"id": wk_dur, "type": "duration", "seconds": 60,
+             "start": wk_leaf, "abort": None},
+        ],
+        "outputs": [{"name": "wk-out", "type": "switch", "entity_id": wk_out,
+                     "on_conditions": [wk_leaf], "off_conditions": [wk_dur]}],
+    }
+    wk_h = _Hass()
+    mgr_wk = ControllerManager(wk_h, "ctrl_wakeup", wk_cfg)
+    await mgr_wk.async_setup()
+    mgr_wk.register_entity(wk_out, _Entity("switch.wk"))
+    await mgr_wk.async_evaluate_output(wk_out)
+    assert mgr_wk._for_wakeup_unsub is not None, (
+        "the service entrance must re-arm the wakeup handle even with "
+        "logging disabled (F-660)"
+    )
+    mgr_wk.async_unload()
 
     # ------------------------------------------------------------------
     # 0.9.0 review R1-7 + R5-7/R5-8: remove_controller detaches memory and
@@ -4384,12 +4476,13 @@ async def main():
             "arming shape — the cooldown never gates the off verdict alone "
             f"there, no warning (R1#3 boundary): {sch_records[n_1nm:]}"
         )
-        # ①n literal face (F-641): a constant leaf WITHOUT a `for` window is
-        # true on every cycle (engine _evaluate_leaf returns True
-        # unconditionally), so OR[literal, live] arms the start exactly like
-        # a cooldown member does. A `for` literal reads False through its
-        # first window (not provably true) and AND[literal, live] keeps the
-        # live dependency — both stay silent.
+        # ①n literal face (F-641, rescoped F-661): a constant leaf is true
+        # on every cycle (engine _evaluate_leaf returns True
+        # unconditionally). WITHOUT a `for` window it arms the start at
+        # cold start exactly like a cooldown member; WITH a `for` window it
+        # is DELAYED constant-true — the literal never reads False, so the
+        # FOR timer can never pop — and it must warn too. AND[literal,
+        # live] keeps the live dependency and stays silent.
         n_1nl = len(sch_records)
         hz_c7 = "cond_" + "7" * 32
         _vc({**json.loads(json.dumps(hz_base)), "conditions": [
@@ -4424,9 +4517,10 @@ async def main():
             {"name": "o", "type": "switch", "entity_id": hz_o1,
              "on_conditions": [hz_c1], "off_conditions": [hz_c6]},
         ]})
-        assert len(sch_records) == n_1nlf, (
-            "a literal behind a `for` window is not provably true — the "
-            f"start keeps a live dependency, no warning (F-641 boundary): "
+        assert sum("start 恒真化" in r for r in sch_records[n_1nlf:]) == 1, (
+            "a literal behind a `for` window is DELAYED constant-true — the "
+            "literal never reads False so the FOR timer can never pop, and "
+            "it arms the start like a cooldown member (F-661): "
             f"{sch_records[n_1nlf:]}"
         )
         n_1nla = len(sch_records)
@@ -4446,6 +4540,101 @@ async def main():
         assert len(sch_records) == n_1nla, (
             "AND[literal, live] keeps the legitimate arming shape — no "
             f"warning (F-641 polarity boundary): {sch_records[n_1nla:]}"
+        )
+        # ①n signal-anchor face (F-661): an EMPTY group wired as the
+        # trigger-signal anchor is a pass-through True in the engine
+        # (condition_engine._evaluate_cond:1069-1074 — members not even
+        # inspected), so as a duration start it is constant true from the
+        # first cycle. face ④ must keep exempting signal-anchored empty
+        # groups — exactly ONE new warning and it is the ①n face, not the
+        # empty-group face.
+        n_1nsg = len(sch_records)
+        hz_ce = "cond_" + ("be" * 16)
+        _vc({**json.loads(json.dumps(hz_base)), "conditions": [
+            {"id": hz_c1, "type": "state", "entity_id": "switch.c",
+             "state": "on"},
+            {"id": hz_c2, "type": "cooldown", "seconds": 30},
+            {"id": hz_ce, "type": "or", "conditions": []},
+            {"id": hz_c6, "type": "duration", "seconds": 60,
+             "start": hz_ce, "abort": None},
+        ], "triggers": [{"id": "trg_" + "1" * 32, "type": "state",
+                         "entity_id": "switch.c",
+                         "routes": {"conditions": [hz_ce]}}],
+          "outputs": [
+            {"name": "o", "type": "switch", "entity_id": hz_o1,
+             "on_conditions": [hz_c1], "off_conditions": [hz_c6]},
+        ]})
+        assert sum("start 恒真化" in r for r in sch_records[n_1nsg:]) == 1, (
+            "an empty group anchored to the triggers is a pass-through True "
+            f"(engine merger) — must warn (F-661): {sch_records[n_1nsg:]}"
+        )
+        assert sum("空逻辑组" in r for r in sch_records[n_1nsg:]) == 0, (
+            "face ④ must keep exempting signal-anchored empty groups — no "
+            f"double report (F-661): {sch_records[n_1nsg:]}"
+        )
+        # precision dam (F-661): a signal-covered LIVE leaf as the start is
+        # the legitimate arming shape — signal_covered also carries plain
+        # trigger-route leaves, so the GROUP_TYPES gate is what keeps this
+        # silent (a naive `start_ref in signal_covered` branch turns this
+        # red).
+        n_1nsl = len(sch_records)
+        _vc({**json.loads(json.dumps(hz_base)), "conditions": [
+            {"id": hz_c1, "type": "state", "entity_id": "switch.c",
+             "state": "on"},
+            {"id": hz_c2, "type": "cooldown", "seconds": 30},
+            {"id": hz_c6, "type": "duration", "seconds": 60,
+             "start": hz_c1, "abort": None},
+        ], "outputs": [
+            {"name": "o", "type": "switch", "entity_id": hz_o1,
+             "on_conditions": [hz_c1], "off_conditions": [hz_c6]},
+        ]})
+        assert len(sch_records) == n_1nsl, (
+            "a signal-covered live leaf keeps the live dependency — no "
+            f"warning (F-661 GROUP_TYPES dam): {sch_records[n_1nsl:]}"
+        )
+        # ①n flag face (F-661 c1): initial=true with NO reset members is
+        # constant true from the first flag step (old seeds at initial,
+        # `new = True if set_met else old`, and no reset can ever clear
+        # it).
+        n_1nfl = len(sch_records)
+        hz_cf = "cond_" + ("ca" * 16)
+        _vc({**json.loads(json.dumps(hz_base)), "conditions": [
+            {"id": hz_c1, "type": "state", "entity_id": "switch.c",
+             "state": "on"},
+            {"id": hz_c2, "type": "cooldown", "seconds": 30},
+            {"id": hz_cf, "type": "flag", "set_conditions": [hz_c1],
+             "reset_conditions": [], "initial": True},
+            {"id": hz_c6, "type": "duration", "seconds": 60,
+             "start": hz_cf, "abort": None},
+        ], "outputs": [
+            {"name": "o", "type": "switch", "entity_id": hz_o1,
+             "on_conditions": [hz_c1], "off_conditions": [hz_c6]},
+        ]})
+        assert sum("start 恒真化" in r for r in sch_records[n_1nfl:]) == 1, (
+            "a flag with initial=true and no reset is constant true from "
+            f"the first step — must warn (F-661): {sch_records[n_1nfl:]}"
+        )
+        # the reset half stays silent: a reset member needs constant-FALSE
+        # knowledge (it may itself be constantly false) — excluded by the
+        # same branch. This green pin guards `not reset` without pinning
+        # the deferred c2 shape (initial=false set-arm latch).
+        n_1nfr = len(sch_records)
+        _vc({**json.loads(json.dumps(hz_base)), "conditions": [
+            {"id": hz_c1, "type": "state", "entity_id": "switch.c",
+             "state": "on"},
+            {"id": hz_c2, "type": "cooldown", "seconds": 30},
+            {"id": hz_cf, "type": "flag", "set_conditions": [hz_c1],
+             "reset_conditions": [hz_c1], "initial": True},
+            {"id": hz_c6, "type": "duration", "seconds": 60,
+             "start": hz_cf, "abort": None},
+        ], "outputs": [
+            {"name": "o", "type": "switch", "entity_id": hz_o1,
+             "on_conditions": [hz_c1], "off_conditions": [hz_c6]},
+        ]})
+        assert len(sch_records) == n_1nfr, (
+            "a flag WITH a reset member needs constant-FALSE knowledge — "
+            f"stays out of the predicate (F-661 boundary): "
+            f"{sch_records[n_1nfr:]}"
         )
         # ② route to an unreachable condition → warning (a legal leaf no
         # output chain reaches — wired on the canvas, wakes nothing)

@@ -1532,4 +1532,11 @@ class ControllerManager:
                     ):
                         # F-654: same ledger reset as the other entrances
                         self._log_fold.clear()
-                self._rearm_for_wakeup()
+            # F-660: unconditional re-arm like the other two entrances (the
+            # trigger cycle's drain finally and the trial run) — R1-fix had
+            # moved this inside the logging gate, so a default logging-off
+            # controller that started a duration/`for` timer through this
+            # service entrance never woke itself at expiry (the engine owns
+            # no timers of its own; next_wakeup is the only self-wake
+            # channel).
+            self._rearm_for_wakeup()
