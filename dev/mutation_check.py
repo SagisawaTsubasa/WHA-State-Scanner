@@ -132,6 +132,24 @@ MUTATIONS = [
         [],
         "OR with a provably-true member must be rejected",
     ),
+    (
+        "M9 0.17.0: decision-log fold disabled (every repeat logs again)",
+        CC / "controller.py",
+        '        if prev is not None and prev[0] == decision and not record["applied"]:',
+        '        if False and prev is not None and prev[0] == decision and not record["applied"]:',
+        "smoke",
+        [],
+        "unchanged repeat evaluations must fold",
+    ),
+    (
+        "M10 0.17.0: folded counter never accumulates (always reports 0)",
+        CC / "controller.py",
+        '        record["folded"] = prev[1] if prev is not None else 0',
+        '        record["folded"] = 0',
+        "smoke",
+        [],
+        "folded count must accumulate",
+    ),
 ]
 
 
@@ -139,6 +157,7 @@ def run_smoke() -> tuple[int, str]:
     proc = subprocess.run(
         [sys.executable, str(SMOKE)],
         cwd=str(ROOT), capture_output=True, text=True, timeout=300,
+        encoding="utf-8", errors="replace",
     )
     return proc.returncode, proc.stdout + proc.stderr
 
@@ -147,6 +166,7 @@ def run_pytest(targets: list[str]) -> tuple[int, str]:
     proc = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", *targets],
         cwd=str(ROOT), capture_output=True, text=True, timeout=300,
+        encoding="utf-8", errors="replace",
     )
     return proc.returncode, proc.stdout + proc.stderr
 

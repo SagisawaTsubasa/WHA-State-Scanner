@@ -1207,37 +1207,56 @@ async def main():
     assert recs[-2]["decision"] == "on" and recs[-2]["applied"] is True
     assert recs[-1]["decision"] == "on" and recs[-1]["applied"] is True
 
-    # a trigger covering cond_b wakes both outputs (both on-chains reach it)
+    # a trigger covering cond_b wakes both outputs (both on-chains reach
+    # it). 0.17.0 folding: the decisions repeat unchanged (on, applied=
+    # False) so no rows land — the fold ledger's counters prove both
+    # outputs were evaluated (out_a/out_b folded once each).
     _Evt.LISTENERS.clear()
     mgr._on_trigger_fire(trg_wired, "wired")
     mgr._async_debounced_evaluate(None)
     await asyncio.sleep(0.05)
-    recs_after = _log_cycles()
-    new_recs = recs_after[len(recs):]
-    assert len(new_recs) == 2, new_recs
-    recs = recs_after
+    assert mgr._log_fold[out_a] == ("on", 1), (
+        "unchanged repeat evaluations must fold: %r" % (mgr._log_fold,)
+    )
+    assert mgr._log_fold[out_b] == ("on", 1), (
+        "unchanged repeat evaluations must fold: %r" % (mgr._log_fold,)
+    )
+    assert _log_tail(recs) == [], "unchanged repeat evaluations must fold"
 
-    # a trigger covering only cond_a (out_a's off chain) wakes out_a alone
+    # a trigger covering only cond_a (out_a's off chain) wakes out_a alone —
+    # its decision repeats → folds (counter 2); out_b untouched (counter 1)
     mgr._on_trigger_fire(trg_a_only, "a_only")
     mgr._async_debounced_evaluate(None)
     await asyncio.sleep(0.05)
-    new_recs = _log_tail(recs)
-    assert len(new_recs) == 1 and new_recs[0]["output"] == "out_a", new_recs
-    recs = _log_cycles()
+    assert mgr._log_fold[out_a] == ("on", 2), (
+        "unchanged repeat evaluations must fold: %r" % (mgr._log_fold,)
+    )
+    assert mgr._log_fold[out_b] == ("on", 1), (
+        "a_only tick must wake out_a alone: %r" % (mgr._log_fold,)
+    )
 
-    # trigger wired to nothing fires → wakes nothing (no log records at all)
+    # trigger wired to nothing fires → wakes nothing (no evaluations at all)
     mgr._on_trigger_fire(trg_empty, "empty")
     mgr._async_debounced_evaluate(None)
     await asyncio.sleep(0.05)
-    assert len(_log_cycles()) == len(recs), "empty-routes trigger must wake nothing"
+    assert mgr._log_fold[out_a] == ("on", 2), (
+        "empty-routes trigger must wake nothing: %r" % (mgr._log_fold,)
+    )
+    assert mgr._log_fold[out_b] == ("on", 1), (
+        "empty-routes trigger must wake nothing: %r" % (mgr._log_fold,)
+    )
 
-    # unknown trigger id → legacy full sweep (both outputs again)
+    # unknown trigger id → legacy full sweep (both outputs again, both fold)
     mgr._on_trigger_fire(None, "unknown")
     mgr._async_debounced_evaluate(None)
     await asyncio.sleep(0.05)
-    tail = _log_cycles()[len(recs):]
-    assert len(tail) == 2, f"legacy trigger must sweep everything: {tail}"
-    recs = _log_cycles()
+    assert mgr._log_fold[out_a] == ("on", 3), (
+        "legacy trigger must sweep everything: %r" % (mgr._log_fold,)
+    )
+    assert mgr._log_fold[out_b] == ("on", 2), (
+        "legacy trigger must sweep everything: %r" % (mgr._log_fold,)
+    )
+    assert _log_cycles() == recs, "legacy sweep folds unchanged repeats"
 
     # engine evaluation path still clean (cooldown False within cooldown of flip)
     met, det = await mgr.engine.evaluate_detailed([cond_a, cond_b], out_a)
@@ -1274,13 +1293,21 @@ async def main():
     await mgr2x._async_drain()
     await asyncio.sleep(0.05)
     assert _log_tail(recs, "ctrl_smoke01b") == [], "empty directed backlog must stay silent"
-    # full-sweep backlog still widens (legacy semantics preserved)
+    # full-sweep backlog still widens (legacy semantics preserved). 0.17.0:
+    # the sweep covers BOTH outputs; out_a is this manager's first
+    # evaluation and logs (folded=0), out_b's decision repeats from the
+    # directed drain and folds away.
     mgr2x._evaluating = True
     mgr2x._stack_targets(None)
     mgr2x._rerun_pending = True
     await mgr2x._async_drain()
     await asyncio.sleep(0.05)
-    assert len(_log_tail(recs, "ctrl_smoke01b")) == 2, "full backlog must sweep both"
+    tail_b = _log_tail(recs, "ctrl_smoke01b")
+    assert [r["output"] for r in tail_b] == ["out_a"], tail_b
+    assert tail_b[0]["folded"] == 0, tail_b[0]
+    assert mgr2x._log_fold[out_b] == ("on", 1), (
+        "folded repeat must not log again: %r" % (mgr2x._log_fold,)
+    )
     mgr2x.async_unload()
 
     mgr.async_unload()
@@ -3289,17 +3316,28 @@ async def main():
     mgr_l._async_debounced_evaluate(None)
     await asyncio.sleep(0.05)
     tail_l = _log_tail(recs_before, "ctrl_smoke08")
-    assert [r["output"] for r in tail_l] == ["out-x"], tail_l
+    # 0.17.0: the repeated tick folds — the counter proves out-x was
+    # evaluated, out-y's absence from the ledger proves it was not woken
+    assert tail_l == [], "unchanged directed tick must fold"
+    assert mgr_l._log_fold["ssc_" + "c" * 32] == ("on", 1), (
+        "unchanged directed tick must fold: %r" % (mgr_l._log_fold,)
+    )
+    assert "ssc_" + "d" * 32 not in mgr_l._log_fold, mgr_l._log_fold
     assert mgr_l._first_eval_pending is True, (
         "directed tick must not retire the first-eval gate"
     )
     # batch 2: out-y registers → the deferred full first sweep must cover it
+    # (out-y logs its first row, folded=0; the repeated out-x folds again)
     ent_ly = _Entity("switch.ly")
     mgr_l.register_entity("ssc_" + "d" * 32, ent_ly)
     mgr_l.async_entity_added("ssc_" + "d" * 32)
     await asyncio.sleep(0.05)
     tail_l = _log_tail(recs_before, "ctrl_smoke08")
-    assert [r["output"] for r in tail_l] == ["out-x", "out-x", "out-y"], tail_l
+    assert [r["output"] for r in tail_l] == ["out-y"], tail_l
+    assert tail_l[0]["folded"] == 0, tail_l[0]
+    assert mgr_l._log_fold["ssc_" + "c" * 32] == ("on", 2), (
+        "unchanged directed tick must fold: %r" % (mgr_l._log_fold,)
+    )
     mgr_l.async_unload()
     print("[PASS] first-eval gate survives directed ticks (review R5-2)")
 
@@ -3577,19 +3615,113 @@ async def main():
     # per-condition verdicts of the evaluated chain are in the record
     assert tail_ce[0]["conditions"] == {ce_a: False, ce_b: True}, tail_ce[0]
     # a change on the SECOND list entity fires too (per-event matching —
-    # from/to semantics unchanged for lists)
+    # from/to semantics unchanged for lists). 0.17.0: the verdict repeats
+    # ("on" again, now applied=False) so the row folds — the fire itself is
+    # pinned by the fold counter (it only moves when the output is
+    # evaluated; the frozen test clock makes last_cycle useless here).
     recs_ce = _log_cycles("ctrl_smoke13")
     action(_state_event("switch.d", "on", "off"))
     mgr_ce._async_debounced_evaluate(None)
     await asyncio.sleep(0.05)
-    tail_ce = _log_tail(recs_ce, "ctrl_smoke13")
-    assert len(tail_ce) == 1, tail_ce
-    assert "switch.d: on→off" in tail_ce[0]["triggered_by"], tail_ce[0]
+    assert mgr_ce._log_fold[ce_out] == ("on", 1), (
+        "switch.d event must still fire: %r" % (mgr_ce._log_fold,)
+    )
+    assert _log_tail(recs_ce, "ctrl_smoke13") == [], "unchanged verdict must fold"
     mgr_ce.async_unload()
     print(
         "[PASS] causal log: multi-entity listener, entity+change in "
         "triggered_by, conditions detail"
     )
+
+    # ------------------------------------------------------------------
+    # 0.17.0 decision-log folding: unchanged evaluations fold into the
+    # per-output counter (manager memory only); a decision change or an
+    # applied flip logs again carrying the accumulated ``folded`` count;
+    # a rebuild starts unknown (first evaluation logs, folded=0).
+    # ------------------------------------------------------------------
+    fold_leaf = "cond_" + "c" * 32  # switch.c on (True)
+    fold_out = "ssc_" + "f" * 32
+    fold_cfg = {
+        "name": "fold", "enabled": True, "logging_enabled": True,
+        "triggers": [{"id": "trg_" + "8" * 32, "type": "state",
+                      "entity_id": "switch.c",
+                      "routes": {"conditions": [fold_leaf]}}],
+        "conditions": [{"id": fold_leaf, "type": "state",
+                        "entity_id": "switch.c", "state": "on"}],
+        "outputs": [{"name": "fold-out", "type": "switch", "entity_id": fold_out,
+                     "on_conditions": [fold_leaf], "off_conditions": [],
+                     "manual_override": False}],
+    }
+    fold_h = _Hass()
+    mgr_fold = ControllerManager(fold_h, "ctrl_fold01", fold_cfg)
+    await mgr_fold.async_setup()
+    ent_fold = _Entity("switch.fold")
+    mgr_fold.register_entity(fold_out, ent_fold)
+    recs_f = _log_cycles("ctrl_fold01")
+    await mgr_fold._async_evaluate(None, ["init"], None)
+    # tier 1: applied flip logs — folded=0 rides on the first row too
+    rows_f = _log_tail(recs_f, "ctrl_fold01")
+    assert len(rows_f) == 1 and rows_f[0]["decision"] == "on", rows_f
+    assert rows_f[0]["applied"] is True and rows_f[0]["folded"] == 0, rows_f[0]
+    recs_f = _log_cycles("ctrl_fold01")
+    # tier 2: two unchanged repeats fold away — counter only, no rows
+    await mgr_fold._async_evaluate(None, ["r1"], None)
+    await mgr_fold._async_evaluate(None, ["r2"], None)
+    assert _log_tail(recs_f, "ctrl_fold01") == [], "unchanged repeats must fold"
+    assert mgr_fold._log_fold[fold_out] == ("on", 2), (
+        "unchanged repeats must fold: %r" % (mgr_fold._log_fold,)
+    )
+    # tier 3: decision change (on→hold, entity untouched) flushes the count
+    fold_h.states._d["switch.c"] = "off"
+    await mgr_fold._async_evaluate(None, ["chg"], None)
+    rows_f = _log_tail(recs_f, "ctrl_fold01")
+    assert len(rows_f) == 1 and rows_f[0]["decision"] == "hold", rows_f
+    assert rows_f[0]["folded"] == 2, (
+        "folded count must accumulate: %r" % (rows_f[0],)
+    )
+    assert mgr_fold._log_fold[fold_out] == ("hold", 0), mgr_fold._log_fold
+    recs_f = _log_cycles("ctrl_fold01")
+    # repeat hold folds again; a change back flushes the new count
+    await mgr_fold._async_evaluate(None, ["h1"], None)
+    assert mgr_fold._log_fold[fold_out] == ("hold", 1), (
+        "unchanged repeats must fold: %r" % (mgr_fold._log_fold,)
+    )
+    fold_h.states._d["switch.c"] = "on"
+    await mgr_fold._async_evaluate(None, ["chg2"], None)
+    rows_f = _log_tail(recs_f, "ctrl_fold01")
+    assert len(rows_f) == 1 and rows_f[0]["decision"] == "on", rows_f
+    assert rows_f[0]["folded"] == 1, (
+        "folded count must flush on decision change: %r" % (rows_f[0],)
+    )
+    recs_f = _log_cycles("ctrl_fold01")
+    # one more fold, then an applied flip with the SAME decision flushes it
+    # (manual off while the chain keeps saying on → controller turns it on)
+    await mgr_fold._async_evaluate(None, ["r3"], None)
+    assert mgr_fold._log_fold[fold_out] == ("on", 1), (
+        "unchanged repeats must fold: %r" % (mgr_fold._log_fold,)
+    )
+    ent_fold._on = False
+    await mgr_fold._async_evaluate(None, ["flip"], None)
+    rows_f = _log_tail(recs_f, "ctrl_fold01")
+    assert len(rows_f) == 1 and rows_f[0]["applied"] is True, rows_f
+    assert rows_f[0]["decision"] == "on" and rows_f[0]["folded"] == 1, (
+        "applied flush must carry the accumulated count: %r" % (rows_f[0],)
+    )
+    mgr_fold.async_unload()
+    # rebuild starts unknown: a fresh manager on the same controller logs
+    # the unchanged decision again (folded=0) — no persistence, by design
+    mgr_fold2 = ControllerManager(fold_h, "ctrl_fold01", fold_cfg)
+    await mgr_fold2.async_setup()
+    mgr_fold2.register_entity(fold_out, ent_fold)
+    recs_f2 = _log_cycles("ctrl_fold01")
+    await mgr_fold2._async_evaluate(None, ["init"], None)
+    rows_f2 = _log_tail(recs_f2, "ctrl_fold01")
+    assert len(rows_f2) == 1 and rows_f2[0]["decision"] == "on", rows_f2
+    assert rows_f2[0]["applied"] is False and rows_f2[0]["folded"] == 0, (
+        "rebuild must start unknown (folded=0): %r" % (rows_f2[0],)
+    )
+    mgr_fold2.async_unload()
+    print("[PASS] 0.17.0 folding: tiers fold/flush, applied flushes, rebuild unknown")
 
     # ------------------------------------------------------------------
     # 0.9.0 review R1-7 + R5-7/R5-8: remove_controller detaches memory and
