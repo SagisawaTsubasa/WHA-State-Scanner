@@ -17,6 +17,14 @@ pin; and the verdict itself got honest (F-308): a mutant counts CAUGHT
 only when its run exits non-zero AND the output carries the expected
 fragment — a non-zero exit without the fragment is INVALID, and both
 runners are baseline-checked green before the first mutation.
+
+Round 6 (R1-fix, WHA-FOLD-126): M11/M12 = F-656 the fold gate's call
+sites at the details/service entrances (each pin runs its own manager),
+M13 = F-654 the failed-write ledger clear, M14 = F-642 trip wallclock
+credit (dispatch kill — the trip engine segment's existing wakeup pins
+assert since+hours / next local midnight since 0.16.0, so no new smoke
+assertions were needed), M15 = F-643 the service call's last_flip
+supply, M16 = F-641 the ①n judge's literal constant-true contributor.
 """
 
 from __future__ import annotations
@@ -149,6 +157,67 @@ MUTATIONS = [
         "smoke",
         [],
         "folded count must accumulate",
+    ),
+    (
+        "M11 F-656: details entrance bypasses the fold gate again",
+        CC / "controller.py",
+        '            logged = self._apply_log_fold(out_cfg["entity_id"], record)',
+        '            logged = record  # M11: fold gate bypassed',
+        "smoke",
+        [],
+        "details-entry repeat must fold",
+    ),
+    (
+        "M12 F-656: service entrance bypasses the fold gate again",
+        CC / "controller.py",
+        "            logged = self._apply_log_fold(out_id, record) if record else None",
+        "            logged = record if record else None  # M12: fold gate bypassed",
+        "smoke",
+        [],
+        "service-entry repeat must fold",
+    ),
+    (
+        "M13 F-654: failed write leaves the fold ledger advanced again",
+        CC / "controller.py",
+        "                    self._log_fold.clear()\n"
+        "\n"
+        "    async def _persist_flag_states(self) -> None:",
+        "                    pass  # M13: ledger survives failed writes\n"
+        "\n"
+        "    async def _persist_flag_states(self) -> None:",
+        "smoke",
+        [],
+        "must clear the fold ledger",
+    ),
+    (
+        "M14 F-642: trip leaves lose their wallclock wakeup credit again",
+        CC / "condition_engine.py",
+        "            elif ctype in TRIP_TYPES:",
+        "            elif False and ctype in TRIP_TYPES:  # M14",
+        "smoke",
+        [],
+        "trip_duration must offer since+hours",
+    ),
+    (
+        "M15 F-643: service call stops feeding the cooldown history again",
+        CC / "controller.py",
+        "                    applied = True\n"
+        "                    self._last_flip[out_id] = dt_util.utcnow()\n"
+        "                    await self._persist_last_flip(out_id)",
+        "                    applied = True\n"
+        "                    pass  # M15: last_flip supply removed",
+        "smoke",
+        [],
+        "must write last_flip",
+    ),
+    (
+        "M16 F-641: the ①n judge ignores literal constant-true leaves again",
+        CC / "schema.py",
+        '        return not cond.get("for")',
+        '        return False  # M16: literal contributors unrecognized again',
+        "smoke",
+        [],
+        "arms the start like a cooldown member",
     ),
 ]
 

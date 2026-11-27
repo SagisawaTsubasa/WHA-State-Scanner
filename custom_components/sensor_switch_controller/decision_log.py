@@ -54,8 +54,13 @@ class DecisionLogger:
     # Writing
     # ------------------------------------------------------------------
 
-    def _write_lines(self, records: list[dict]) -> None:
-        """Blocking write of one evaluation cycle — runs in the executor."""
+    def _write_lines(self, records: list[dict]) -> bool:
+        """Blocking write of one evaluation cycle — runs in the executor.
+
+        Returns True when the rows are on disk, False when the write
+        failed — the caller must treat False as "these rows never landed"
+        and reset any state derived from them having landed (the 0.17.0
+        fold ledger, F-654)."""
         try:
             if not self._dir_ready:
                 os.makedirs(self.log_dir, exist_ok=True)
@@ -68,20 +73,33 @@ class DecisionLogger:
                 fh.writelines(json.dumps(record, ensure_ascii=False) + "\n" for record in records)
         except OSError as err:
             # dir may have been removed between writes (manual cleanup) —
-            # retry makedirs on the next cycle instead of erroring forever
+            # retry makedirs on the next cycle instead of erroring forever.
+            # F-654: the failure is also RETURNED to the caller so a fold
+            # ledger advanced for this cycle gets cleared — the next cycle
+            # re-writes these rows instead of folding them away.
             self._dir_ready = False
             _LOGGER.error("Failed to write decision log: %s", err)
+            return False
+        return True
 
-    async def log_cycle(self, records: list[dict]) -> None:
-        """Append all decision records of one evaluation cycle in one write."""
+    async def log_cycle(self, records: list[dict]) -> bool:
+        """Append all decision records of one evaluation cycle in one write.
+
+        Returns whether the cycle reached disk: True also when there was
+        nothing to write (disabled or empty — nothing can be missing),
+        the executor write's flag otherwise. Callers that derive state
+        from a logged cycle (the 0.17.0 fold ledger) must clear it on
+        False."""
         if not self.enabled or not records:
-            return
+            return True
         timestamp = dt_util.now().isoformat()
         enriched = [
             {"timestamp": timestamp, "controller": self.controller_name, **record}
             for record in records
         ]
-        await self.hass.async_add_executor_job(self._write_lines, enriched)
+        return await self.hass.async_add_executor_job(
+            self._write_lines, enriched
+        )
 
     # ------------------------------------------------------------------
     # Retention

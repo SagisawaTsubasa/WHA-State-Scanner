@@ -1347,7 +1347,16 @@ def _start_armed_by_cooldown(
     face. Merge follows the group's OWN polarity (F-556): an AND holds
     only when every member arms (all), but an OR already reads True at
     cold start from ONE True-dominating member (a cooldown or a disabled
-    node), so any() is the honest predicate."""
+    node), so any() is the honest predicate.
+
+    LITERAL leaves join as True contributors when they carry no ``for``
+    window (F-641): the engine evaluates them True on every cycle
+    (condition_engine._evaluate_leaf returns True unconditionally), so an
+    OR[literal, live leaf] start is constant-true at cold start exactly
+    like a cooldown member. A ``for`` window mutes the literal through its
+    first N seconds (the generic _apply_for path), so it is not provably
+    true and does not arm — same convention as the engine's static judge
+    (condition_engine._static_verdict) and _flag_branch_verdict."""
     cond = by_id.get(start_ref)
     if not cond or start_ref in _path:
         return False
@@ -1357,7 +1366,22 @@ def _start_armed_by_cooldown(
     ctype = cond.get("type")
     if ctype == COND_COOLDOWN:
         return True
+    if ctype == COND_LITERAL:
+        # F-641: constant leaves evaluate True on every cycle
+        # (condition_engine._evaluate_leaf:1403-1407) — a provably-true
+        # contributor like a cooldown. A `for` window reads False for the
+        # first N seconds (generic _apply_for path), so only a windowless
+        # literal arms (same convention as the engine's static judge,
+        # condition_engine:712-716, and _flag_branch_verdict below).
+        return not cond.get("for")
     if ctype not in (COND_AND, COND_OR):
+        # shortcut: NOT-polarity constant-true shapes (NOT[empty group] is
+        # runtime-constant True — the engine evaluates an empty group False
+        # and NOT passes only when no member is true) are not recognized
+        # here: closing them needs constant-FALSE knowledge (a NOT arms
+        # only when every member is a constant-False contributor), i.e. a
+        # tri-state version of this predicate. Upgrade when a real config
+        # shows the shape.
         return False
     members = [
         m
@@ -1620,7 +1644,8 @@ def _warn_static_hazards(
             _LOGGER.warning(
                 "输出「%s」的 off 链持续条件「%s」的 start 恒真化（直接、经"
                 "纯冷却组，或组内常量真成员占优——冷却冷启动无翻转史恒为 True、"
-                "停用成员被引擎短路恒为 True，OR 组混入任一即占优、AND 组需全"
+                "停用成员被引擎短路恒为 True、无常量窗口（for）的常量叶每拍恒"
+                "为 True，OR 组混入任一即占优、AND 组需全"
                 "部）：持续门 N 秒后自行放行，而输出已处于 off 时 off 判定不产"
                 "生新翻转记录，start 将永远恒 True 并以 off 优先永久压制 on "
                 "链——与直接挂 off 链同型的延迟版陷阱，请把冷却挂 on 链或让 "

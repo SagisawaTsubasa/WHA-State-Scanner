@@ -15,7 +15,7 @@
 - **触发器可连线路由（0.7.0，0.10.0 起强制显式）** — 触发器是画布上的信号源：信号线连到条件或逻辑组的「信号」口开始评估；信号覆盖了哪些门，就沿链唤醒哪些输出；未连线=不评估，到期唤醒同样定向（逻辑组：连信号=触发合并贯通，连成员=条件判定）。0.10.0 起遗留全量评估（routes 缺省）与「留空监听整个传感器池」均废弃：routes 与触发实体（可逗号分隔多实体）必须显式声明
 - **条件规则库** — `numeric_state`、`state`、`time`、`sun`、`template`、`cooldown`、`calendar`、`duration`（持续满 N 秒，TON）、`debounce`（静默 N 秒）、`snapshot`（快照记忆）、`literal`（常量）、`compare`（双端求值）、`countdown`（倒计时锁存）、`quota`（次数余量）、`tally`（累计计数）十五类叶子，支持 `AND`/`OR`/`NOT` 嵌套组合
 - **多路输出** — 一个控制器可生成多个开关或二进制传感器；`off_conditions` 优先于 `on_conditions`（防抖动）
-- **决策日志** — 每周期逐输出写入独立 JSONL（触发源实体与状态变化、逐条件求值明细、applied/override 标记；0.11.0 及以前的旧记录另含全池读数快照），面板内可直接查询
+- **决策日志** — 判定变化时逐输出写入独立 JSONL（applied 翻转或 decision 变化才落盘，未变化的重复评估折叠为 folded 计数；含触发源实体与状态变化、逐条件求值明细、applied/override 标记；0.11.0 及以前的旧记录另含全池读数快照），面板内可直接查询
 - **手动覆盖** — 开关类型支持可选的手动强制控制
 - **零构建前端** — 集成自带全部静态资源（vendored Drawflow），无 Node 工具链、无外网依赖
 
@@ -25,7 +25,7 @@
 - **Visual flow editor** — wire condition→group→output on a Drawflow canvas; click a node to edit it; the read-only status refresh colors nodes (green=met / red=unmet, no actuation); "evaluate now" actuates behind a confirm (decision badges on outputs)
 - **Condition library** — `numeric_state`, `state`, `time`, `sun`, `template`, `cooldown`, `calendar`, `duration` (hold N seconds, TON), `debounce` (quiet N seconds), `snapshot` (memory of one moment), `literal` (constant), `compare` (two-input verdict), `countdown` (timed latch), `quota` (budget gate), `tally` (pass-through counter) — fifteen leaf types, plus `AND`/`OR`/`NOT` nesting
 - **Multiple outputs** — switches and binary sensors per controller; `off_conditions` win over `on_conditions` (anti-flapping)
-- **Decision log** — per-cycle JSONL with firing entity + state change, per-condition verdicts, applied/override flags (records up to 0.11.0 also carry a full-pool readings snapshot); queryable in the panel
+- **Decision log** — decision-tiered JSONL (applied flips and decision changes log; unchanged repeats fold into a folded counter) with firing entity + state change, per-condition verdicts, applied/override flags (records up to 0.11.0 also carry a full-pool readings snapshot); queryable in the panel
 - **Manual override** — optional per-switch manual control lock
 - **Zero-build frontend** — all static assets vendored (Drawflow); no Node toolchain, no external requests
 
@@ -80,7 +80,7 @@
 - **快照节点**：`input_1` = 拍下（capture，多线=任一门的上升沿拍一次）、`input_2` = 清空（clear，多线=任一，清空优先）+ 表单选源实体（纯读）
 - **常量节点**：恒真，无输入口，表单填值类型（数字/状态）与值，供求值 A/B 端复用
 - **求值节点**：`input_1`/`input_2` = A/B 端（各只接一根线，**只收快照/常量节点**；未连线端按表单实体状态或属性求值），算子在表单选
-- **刷新状态**是只读观察（不写输出实体、不写决策日志），把每个条件的当前满足结果染色到节点上；真实评估走「立即评估」按钮（经确认框，会实际写输出实体、写决策日志）
+- **刷新状态**是只读观察（不写输出实体、不写决策日志），把每个条件的当前满足结果染色到节点上；真实评估走「立即评估」按钮（经确认框，会实际写输出实体、写决策日志；未变化的重复评估折叠不落盘）
 - 保存后控制器整条重载，FOR 计时器清零
 
 **REST API**（面板使用，亦可脚本调用，均需鉴权）：
@@ -92,14 +92,14 @@ GET    /api/sensor_switch_controller/controllers/{id}/observe # 只读实时条�
 PUT    /api/sensor_switch_controller/controllers/{id}     # 更新
 DELETE /api/sensor_switch_controller/controllers/{id}
 POST   /api/sensor_switch_controller/controllers/{id}/evaluate   # 立即评估（带逐条件结果）
-GET    /api/sensor_switch_controller/logs?controller_id=&date=YYYY-MM-DD&decision=on|off|hold|capture|clear&limit=500
+GET    /api/sensor_switch_controller/logs?controller_id=&date=YYYY-MM-DD&decision=on|off|hold|capture|clear|call&limit=500
 ```
 
 ---
 
 ## 独立日志系统 / Independent Logging
 
-开启日志后，每次评估在专用 JSONL 文件中追加记录（按控制器分目录、按日轮转、保留 30 天）：
+开启日志后，产生需落盘的判定时在专用 JSONL 文件中追加记录（applied 翻转或 decision 变化；未变化的重复评估折叠为 folded 计数，0.17.0 起。按控制器分目录、按日轮转、保留 30 天）：
 
 ```
 <HA_CONFIG>/sensor_switch_controller_logs/<controller_id>/log_YYYY-MM-DD.jsonl
@@ -108,11 +108,12 @@ GET    /api/sensor_switch_controller/logs?controller_id=&date=YYYY-MM-DD&decisio
 **示例记录 / Example record：**
 
 ```json
-{"timestamp":"2026-10-05T14:30:00+08:00","controller":"浴室湿度控制","output":"湿度控制使能","decision":"off","on_met":false,"off_met":true,"applied":true,"override":false,"triggered_by":"湿度达标 [switch.shi_du: off→on]","conditions":{"cond_1a2b…":false}}
+{"timestamp":"2026-10-05T14:30:00+08:00","controller":"浴室湿度控制","output":"湿度控制使能","decision":"off","on_met":false,"off_met":true,"applied":true,"override":false,"folded":0,"triggered_by":"湿度达标 [switch.shi_du: off→on]","conditions":{"cond_1a2b…":false}}
 ```
 
-- `decision` 为条件判定结果（on/off/hold；0.13.0 起快照拍下/清空另记 capture/clear 事件行——hold 也记录，"为什么没动作"同样有据可查）
-- `applied` 表示判定是否实际写入实体；`override` 表示该写入被手动覆盖拦截
+- `decision` 为条件判定结果（on/off/hold；0.13.0 起快照拍下/清空另记 capture/clear 事件行——hold 与取向摇摆照记；与该输出上次落盘判定相同且未写入实体的重复评估折叠为 `folded` 计数（0.17.0 起），日志为空=无判定变化，不代表控制器没跑）
+- `applied` 表示判定是否实际写入实体；`override` 表示该写入被手动覆盖拦截（持续拦截期间的重复评估按折叠规则不再重复记录；manual_override 配置变更经保存重载后首拍必记一行）
+- `folded` 自该输出上次落盘以来被折叠的未变化评估次数（0.17.0 起，恒存在统一格式）
 - `triggered_by` 记录触发来源（触发器标签 + 触发实体及其状态变化）；`conditions` 是本周期输出链逐条件求值明细（条件 id → 布尔结果）
 - 0.11.0 及以前的旧记录另有 `readings` 键（当时的全池读数快照）；0.12.0 起新记录不再携带，面板仅对旧记录展开显示
 

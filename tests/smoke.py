@@ -801,9 +801,11 @@ class _Hass:
         self.config = SimpleNamespace(config_dir="/tmp")
 
     def async_add_executor_job(self, fn, *a):
+        # mirrors the real hass contract: the executor future resolves to
+        # the fn's RETURN VALUE (0.17.0 log_cycle reads the write flag,
+        # F-654) — the old set_result(None) stub silently dropped it
         fut = asyncio.get_event_loop().create_future()
-        fn(*a)
-        fut.set_result(None)
+        fut.set_result(fn(*a))
         return fut
 
     def async_create_task(self, coro):
@@ -3723,6 +3725,66 @@ async def main():
     mgr_fold2.async_unload()
     print("[PASS] 0.17.0 folding: tiers fold/flush, applied flushes, rebuild unknown")
 
+    # F-654 (0.17.0 R1-fix): a FAILED cycle write must not leave the ledger
+    # advanced — the caller clears it wholesale, so the next cycle re-logs
+    # the rows the disk never received (the pre-folding "retry on the next
+    # cycle" contract of decision_log).
+    ff_h = _Hass()
+    mgr_ff = ControllerManager(ff_h, "ctrl_foldff", fold_cfg)
+    await mgr_ff.async_setup()
+    mgr_ff.register_entity(fold_out, _Entity("switch.fold"))
+    _ff_guard = Path("/tmp/sensor_switch_controller_logs/ctrl_foldff_guard")
+    _ff_guard.write_text("", encoding="utf-8")  # an existing FILE blocks makedirs
+    _ff_dir = mgr_ff.logger.log_dir
+    mgr_ff.logger.log_dir = str(_ff_guard)
+    mgr_ff.logger._dir_ready = False
+    recs_ff = _log_cycles("ctrl_foldff")
+    await mgr_ff._async_evaluate(None, ["init"], None)  # decision on, write FAILS
+    assert mgr_ff._log_fold == {}, (
+        "a failed log write must clear the fold ledger (F-654): %r"
+        % (mgr_ff._log_fold,)
+    )
+    mgr_ff.logger.log_dir = _ff_dir  # heal: the retry re-logs from scratch
+    mgr_ff.logger._dir_ready = False
+    await mgr_ff._async_evaluate(None, ["retry"], None)
+    rows_ff = _log_tail(recs_ff, "ctrl_foldff")
+    assert len(rows_ff) == 1 and rows_ff[0]["decision"] == "on", rows_ff
+    assert rows_ff[0]["applied"] is False and rows_ff[0]["folded"] == 0, (
+        "the retry after a failed write must re-log (folded=0): %r" % (rows_ff,)
+    )
+    mgr_ff.async_unload()
+    _ff_guard.unlink()
+    # F-656: the fold gate must hold at ALL THREE entrances. Entry 2 (web
+    # EvaluateView → async_evaluate_with_details) and entry 3 (service
+    # force_evaluate → async_evaluate_output) each get their own manager so
+    # the ledgers cannot cross-talk (M11/M12 anchor each call site).
+    fd_h = _Hass()
+    mgr_fd = ControllerManager(fd_h, "ctrl_foldd", fold_cfg)
+    await mgr_fd.async_setup()
+    mgr_fd.register_entity(fold_out, _Entity("switch.fold"))
+    recs_fd = _log_cycles("ctrl_foldd")
+    await mgr_fd.async_evaluate_with_details()  # first shot logs (applied)
+    rows_fd = _log_tail(recs_fd, "ctrl_foldd")
+    assert len(rows_fd) == 1 and rows_fd[0]["applied"] is True, rows_fd
+    recs_fd = _log_cycles("ctrl_foldd")  # eval1's row joins the baseline
+    await mgr_fd.async_evaluate_with_details()  # unchanged repeat → folds
+    assert _log_tail(recs_fd, "ctrl_foldd") == [], "details-entry repeat must fold"
+    assert mgr_fd._log_fold[fold_out] == ("on", 1), mgr_fd._log_fold
+    mgr_fd.async_unload()
+    fv_h = _Hass()
+    mgr_fv = ControllerManager(fv_h, "ctrl_foldsv", fold_cfg)
+    await mgr_fv.async_setup()
+    mgr_fv.register_entity(fold_out, _Entity("switch.fold"))
+    recs_fv = _log_cycles("ctrl_foldsv")
+    await mgr_fv.async_evaluate_output(fold_out)  # first shot logs (applied)
+    rows_fv = _log_tail(recs_fv, "ctrl_foldsv")
+    assert len(rows_fv) == 1 and rows_fv[0]["applied"] is True, rows_fv
+    recs_fv = _log_cycles("ctrl_foldsv")  # eval1's row joins the baseline
+    await mgr_fv.async_evaluate_output(fold_out)  # unchanged repeat → folds
+    assert _log_tail(recs_fv, "ctrl_foldsv") == [], "service-entry repeat must fold"
+    assert mgr_fv._log_fold[fold_out] == ("on", 1), mgr_fv._log_fold
+    mgr_fv.async_unload()
+
     # ------------------------------------------------------------------
     # 0.9.0 review R1-7 + R5-7/R5-8: remove_controller detaches memory and
     # returns its entity ids; sweep_registry (post-save phase) removes the
@@ -4321,6 +4383,69 @@ async def main():
             "mixing a live signal into the start group is the legitimate "
             "arming shape — the cooldown never gates the off verdict alone "
             f"there, no warning (R1#3 boundary): {sch_records[n_1nm:]}"
+        )
+        # ①n literal face (F-641): a constant leaf WITHOUT a `for` window is
+        # true on every cycle (engine _evaluate_leaf returns True
+        # unconditionally), so OR[literal, live] arms the start exactly like
+        # a cooldown member does. A `for` literal reads False through its
+        # first window (not provably true) and AND[literal, live] keeps the
+        # live dependency — both stay silent.
+        n_1nl = len(sch_records)
+        hz_c7 = "cond_" + "7" * 32
+        _vc({**json.loads(json.dumps(hz_base)), "conditions": [
+            {"id": hz_c1, "type": "state", "entity_id": "switch.c",
+             "state": "on"},
+            {"id": hz_c2, "type": "cooldown", "seconds": 30},
+            {"id": hz_c7, "type": "literal", "value_type": "state",
+             "value": "on"},
+            {"id": hz_c8, "type": "or", "conditions": [hz_c7, hz_c1]},
+            {"id": hz_c6, "type": "duration", "seconds": 60,
+             "start": hz_c8, "abort": None},
+        ], "outputs": [
+            {"name": "o", "type": "switch", "entity_id": hz_o1,
+             "on_conditions": [hz_c1], "off_conditions": [hz_c6]},
+        ]})
+        assert sum("start 恒真化" in r for r in sch_records[n_1nl:]) == 1, (
+            "OR[literal, live] arms the start like a cooldown member — must "
+            f"warn (F-641): {sch_records[n_1nl:]}"
+        )
+        n_1nlf = len(sch_records)
+        hz_c9 = "cond_" + "9" * 32
+        _vc({**json.loads(json.dumps(hz_base)), "conditions": [
+            {"id": hz_c1, "type": "state", "entity_id": "switch.c",
+             "state": "on"},
+            {"id": hz_c2, "type": "cooldown", "seconds": 30},
+            {"id": hz_c9, "type": "literal", "value_type": "state",
+             "value": "on", "for": 5},
+            {"id": hz_c8, "type": "or", "conditions": [hz_c9, hz_c1]},
+            {"id": hz_c6, "type": "duration", "seconds": 60,
+             "start": hz_c8, "abort": None},
+        ], "outputs": [
+            {"name": "o", "type": "switch", "entity_id": hz_o1,
+             "on_conditions": [hz_c1], "off_conditions": [hz_c6]},
+        ]})
+        assert len(sch_records) == n_1nlf, (
+            "a literal behind a `for` window is not provably true — the "
+            f"start keeps a live dependency, no warning (F-641 boundary): "
+            f"{sch_records[n_1nlf:]}"
+        )
+        n_1nla = len(sch_records)
+        _vc({**json.loads(json.dumps(hz_base)), "conditions": [
+            {"id": hz_c1, "type": "state", "entity_id": "switch.c",
+             "state": "on"},
+            {"id": hz_c2, "type": "cooldown", "seconds": 30},
+            {"id": hz_c7, "type": "literal", "value_type": "state",
+             "value": "on"},
+            {"id": hz_c8, "type": "and", "conditions": [hz_c7, hz_c1]},
+            {"id": hz_c6, "type": "duration", "seconds": 60,
+             "start": hz_c8, "abort": None},
+        ], "outputs": [
+            {"name": "o", "type": "switch", "entity_id": hz_o1,
+             "on_conditions": [hz_c1], "off_conditions": [hz_c6]},
+        ]})
+        assert len(sch_records) == n_1nla, (
+            "AND[literal, live] keeps the legitimate arming shape — no "
+            f"warning (F-641 polarity boundary): {sch_records[n_1nla:]}"
         )
         # ② route to an unreachable condition → warning (a legal leaf no
         # output chain reaches — wired on the canvas, wakes nothing)
@@ -5592,7 +5717,9 @@ async def main():
             pend_d = eng_trp.next_wakeup({trp_dur: {"o1"}})
             assert pend_d is not None and pend_d[0] == base_utc + timedelta(
                 hours=19
-            ) and pend_d[1] == {"o1"}, pend_d
+            ) and pend_d[1] == {"o1"}, (
+                f"trip_duration must offer since+hours: {pend_d}"
+            )
             pend_n = eng_trp.next_wakeup({trp_day: {"o2"}})
             assert pend_n is not None and pend_n[0] == (
                 _clock["local"] + timedelta(days=1)
@@ -5806,6 +5933,82 @@ async def main():
         _ctl_logger.removeHandler(_err_cap)
     mgr_svc.async_unload()
     print("[PASS] service output engine: rising edge, off-wins, loud UNAVAILABLE + retry, no first-eval block")
+
+    # ------------------------------------------------------------------
+    # F-643: a successful service call writes last_flip, and a cooldown
+    # leaf on the SAME output's on-chain reads it — the re-armed call after
+    # a successful one is cooldown-blocked (gate dead → hold, no re-fire).
+    # ------------------------------------------------------------------
+    svc2_h = _Hass()
+    svc2_h.states._d["switch.c"] = "on"
+    svc2_calls: list[tuple[str, str]] = []
+
+    async def _svc2_call(domain, service, blocking=False):
+        svc2_calls.append((domain, service))
+
+    svc2_h.services = types.SimpleNamespace(
+        has_service=lambda d, s: True,
+        async_call=_svc2_call,
+    )
+    svc2_leaf = "cond_" + "4e" * 16
+    svc2_cool = "cond_" + "4f" * 16
+    svc2_and = "cond_" + "4a" * 16
+    svc2_out = "ssc_" + "e" * 32
+    svc2_cfg = {
+        "name": "svc-cool",
+        "enabled": True,
+        "logging_enabled": False,
+        "triggers": [{"id": "trg_" + "e" * 32, "type": "state",
+                      "entity_id": "switch.c", "enabled": True,
+                      "routes": {"conditions": [svc2_leaf]}}],
+        "conditions": [
+            {"id": svc2_leaf, "type": "state", "label": "",
+             "enabled": True, "entity_id": "switch.c", "state": "on"},
+            {"id": svc2_cool, "type": "cooldown", "label": "",
+             "enabled": True, "seconds": 3600},
+            # on_conditions are OR-of-alternate-chains (evaluate_any), so
+            # the AND of leaf+cooldown must live inside a group
+            {"id": svc2_and, "type": "and", "label": "",
+             "enabled": True, "conditions": [svc2_leaf, svc2_cool]},
+        ],
+        "outputs": [{"name": "call-cool", "type": "fumiha_service",
+                     "entity_id": svc2_out, "domain": "trip_count",
+                     "service": "depart",
+                     "on_conditions": [svc2_and],
+                     "off_conditions": []}],
+    }
+    mgr_sv2 = ControllerManager(svc2_h, "ctrl_svc02", svc2_cfg)
+    await mgr_sv2._async_evaluate(None, ["init"], None)
+    # cold start: cooldown reads True (never flipped) → the call fires and
+    # writes the flip history the cooldown leaf consumes
+    assert svc2_calls == [("trip_count", "depart")], svc2_calls
+    assert mgr_sv2.last_results[svc2_out]["decision"] == "call"
+    assert mgr_sv2.last_results[svc2_out]["applied"] is True
+    assert mgr_sv2._last_flip.get(svc2_out) is not None, (
+        "a successful service call must write last_flip (F-643): %r"
+        % (mgr_sv2._last_flip,)
+    )
+    # frozen clock: elapsed 0 < 3600 → the cooldown leaf reads False now
+    cool_met, _svc2_cd = await mgr_sv2.engine.evaluate_detailed(
+        [svc2_cool], svc2_out
+    )
+    assert cool_met is False, (
+        "the cooldown must read the fresh last_flip and block (F-643): %r"
+        % (cool_met,)
+    )
+    # gate drop + rise re-arms the edge — the cooldown keeps the gate dead:
+    # no second call while the flip history is fresh
+    svc2_h.states._d["switch.c"] = "off"
+    await mgr_sv2._async_evaluate(None, ["drop"], None)
+    svc2_h.states._d["switch.c"] = "on"
+    await mgr_sv2._async_evaluate(None, ["rise"], None)
+    assert svc2_calls == [("trip_count", "depart")], (
+        "a fresh last_flip must keep the re-armed call suppressed (F-643): %r"
+        % (svc2_calls,)
+    )
+    assert mgr_sv2.last_results[svc2_out]["decision"] == "hold"
+    mgr_sv2.async_unload()
+    print("[PASS] F-643: service call feeds last_flip, cooldown blocks the re-armed call")
 
     # ------------------------------------------------------------------
     # F-556 判别钉: the ①n predicate follows the group's OWN polarity —
