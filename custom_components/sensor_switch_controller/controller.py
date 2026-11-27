@@ -297,6 +297,18 @@ class ControllerManager:
         # format change for marginal benefit).
         self._service_prev: dict[str, bool] = {}
 
+        # Decision-log folding ledger (0.17.0): {out_id: (decision, folded)}
+        # — the decision of this output's last WRITTEN log record and the
+        # count of unchanged evaluations folded away since it. Manager
+        # memory only (no Store field, no config option): a rebuild or a
+        # restart starts empty, so the first evaluation finds the last
+        # logged decision unknown and always logs. Deliberately NOT merged
+        # into last_results — that dict is rewritten by the evaluate pass
+        # before _apply_log_fold runs, so the previous decision must live
+        # where the rewrite cannot clobber it (state pairing: initialized
+        # here, consulted/mutated only in _apply_log_fold).
+        self._log_fold: dict[str, tuple[str, int]] = {}
+
         # Debounced trigger firings (trigger ids + log descriptions).
         self._debounce_unsub = None
         self._pending_triggers: set[str | None] = set()
@@ -793,7 +805,11 @@ class ControllerManager:
                 # Output entity not registered yet — nothing evaluated.
                 continue
             record["triggered_by"] = source_desc
-            records.append(record)
+            # 0.17.0 tiering: applied flips and decision changes log (with
+            # the accumulated folded count); unchanged repeats fold away.
+            logged = self._apply_log_fold(out_id, record)
+            if logged is not None:
+                records.append(logged)
 
         if self.logging_enabled:
             # R2#3: merge the convergence re-step's snapshot events into
@@ -1037,6 +1053,36 @@ class ControllerManager:
             else:
                 records.append({"output": label, "decision": "clear"})
         return records
+
+    def _apply_log_fold(self, out_id: str, record: dict) -> dict | None:
+        """Decision-log tiering (0.17.0): fold unchanged evaluations out.
+
+        applied=True (the entity was really written) and a decision CHANGE
+        (off→hold 摇摆, entity untouched) always log; a repeated decision
+        with nothing applied only bumps the in-memory counter. Returns the
+        record to log — carrying the accumulated ``folded`` count (0
+        included, uniform shape) — or ``None`` when it is folded away.
+        capture/clear event lines never pass through here (they log as
+        events, not per-output decisions), and records of managers with
+        logging disabled pass through untouched (nothing is written to
+        disk, so the last-logged decision stays unknown by contract).
+
+        Ledger contract (see ``__init__``): ControllerManager memory only,
+        keyed by out_id; unknown last decision (first cycle after a
+        rebuild/restart) always logs; the counter rides until the next
+        logged record flushes it. A missing decision/applied key raises
+        loudly instead of silently folding.
+        """
+        if not self.logging_enabled:
+            return record
+        decision = record["decision"]
+        prev = self._log_fold.get(out_id)
+        if prev is not None and prev[0] == decision and not record["applied"]:
+            self._log_fold[out_id] = (decision, prev[1] + 1)
+            return None
+        self._log_fold[out_id] = (decision, 0)
+        record["folded"] = prev[1] if prev is not None else 0
+        return record
 
     async def _persist_last_flip(self, out_id: str) -> None:
         """Persist one applied flip via the hub (cooldown history, F-322).
@@ -1311,8 +1357,13 @@ class ControllerManager:
                 continue
             if not record:
                 continue
-            records.append(record)
             outputs[out_cfg["entity_id"]] = details or {}
+            # 0.17.0 tiering, same gate as _async_evaluate_locked: the trial
+            # cycle logs through the fold (its unchanged repeats fold away);
+            # the panel display rides ``details`` untouched.
+            logged = self._apply_log_fold(out_cfg["entity_id"], record)
+            if logged is not None:
+                records.append(logged)
             for key in ("on_conditions", "off_conditions"):
                 conditions.update((details or {}).get(key) or {})
 
@@ -1453,14 +1504,17 @@ class ControllerManager:
                     "Error evaluating output '%s'", out_cfg.get("name", out_id)
                 )
                 return
+            # 0.17.0 tiering: the service-API single-output record folds
+            # like every other entrance; capture/clear rows stay unconditional
+            logged = self._apply_log_fold(out_id, record) if record else None
             if self.logging_enabled:
                 # R2#3: same merge as _async_evaluate_locked
                 # F-472: same two-pass concat as the full-cycle entrances
                 snap_records = self._snapshot_log_records(
                     snap_events
                 ) + self._snapshot_log_records(restep_snaps)
-                if record or snap_records:
+                if logged or snap_records:
                     await self.logger.log_cycle(
-                        ([record] if record else []) + snap_records
+                        ([logged] if logged else []) + snap_records
                     )
             self._rearm_for_wakeup()
