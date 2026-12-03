@@ -14,6 +14,12 @@ const API = "/api/sensor_switch_controller";
 // inherit the panel module's version query (?ver=...) so style.css and
 // panel.js always invalidate together (WHA-F-052)
 const STYLE_URL = `/sensor_switch_controller/style.css${new URL(import.meta.url).search}`;
+// B lucian design tokens (tokens.css = FumihaHub tokens v2 verbatim copy,
+// served from this integration's static/). Inside the FumihaHub shell we
+// link the shell's copy (window.FUMIHA.tokensHref is set before pages
+// mount — one runtime token source for the family); standalone mode falls
+// back to our own copy. Same ?ver= cache buster as STYLE_URL (WHA-F-052).
+const TOKENS_URL = `/sensor_switch_controller/tokens.css${new URL(import.meta.url).search}`;
 const DF_JS_URL = "/sensor_switch_controller/vendor/drawflow.min.js";
 const DF_CSS_URL = "/sensor_switch_controller/vendor/drawflow.min.css";
 
@@ -732,7 +738,9 @@ class ScannerPanel extends HTMLElement {
 
   connectedCallback() {
     const root = this.shadowRoot ?? this.attachShadow({ mode: "open" });
+    const tokensHref = window.FUMIHA?.tokensHref || TOKENS_URL;
     root.innerHTML = `
+      <link rel="stylesheet" href="${tokensHref}">
       <link rel="stylesheet" href="${STYLE_URL}">
       <link rel="stylesheet" href="${DF_CSS_URL}">
       <div class="wha-app"><main class="wha-main"><p class="wha-sub">${this.tr("loading")}</p></main></div>`
@@ -848,9 +856,9 @@ class ScannerPanel extends HTMLElement {
 
   toast(msg, isError = false) {
     const root = this.shadowRoot;
-    root.querySelector(".wha-toast")?.remove();
+    root.querySelector(".fx-toast")?.remove();
     const el = document.createElement("div");
-    el.className = `wha-toast${isError ? " error" : ""}`;
+    el.className = `fx-toast${isError ? " err" : ""}`;
     el.textContent = msg;
     root.appendChild(el);
     clearTimeout(this._toastTimer);
@@ -917,7 +925,7 @@ class ScannerPanel extends HTMLElement {
       if (!root) return;
       if (this._error) {
         root.querySelector(".wha-app").innerHTML = `
-          <main class="wha-main"><div class="wha-card"><b>${esc(this.tr("loadFailed"))}</b><p class="wha-sub">${esc(this._error)}</p></div></main>`;
+          <main class="wha-main"><div class="fx-card"><b>${esc(this.tr("loadFailed"))}</b><p class="wha-sub">${esc(this._error)}</p></div></main>`;
         return;
       }
       if (!this._data) return;
@@ -976,7 +984,7 @@ class ScannerPanel extends HTMLElement {
         const c = controllers[cid];
         if (c._invalid) {
           return `
-          <div class="wha-card" data-cid="${esc(cid)}">
+          <div class="fx-card" data-cid="${esc(cid)}">
             <div class="wha-row">
               <h2 style="margin:0">${esc(cid)}</h2>
               <span class="badge off">${esc(this.tr("invalidBadge"))}</span>
@@ -997,7 +1005,7 @@ class ScannerPanel extends HTMLElement {
           })
           .join(" ");
         return `
-          <div class="wha-card" data-cid="${esc(cid)}">
+          <div class="fx-card" data-cid="${esc(cid)}">
             <div class="wha-row">
               <h2 style="margin:0">${esc(c.name)}</h2>
               ${c._invalid ? `<span class="badge off">${esc(this.tr("invalidBadge"))}</span>` : `<span class="badge ${c.enabled ? "on" : "hold"}">${c.enabled ? esc(this.tr("enabled")) : "off"}</span>`}
@@ -1018,7 +1026,7 @@ class ScannerPanel extends HTMLElement {
       .join("");
 
     main.innerHTML = `
-      ${cids.length === 0 ? `<div class="wha-card"><p class="wha-sub">${esc(this.tr("noControllers"))}</p></div>` : `<div class="wha-grid">${rows}</div>`}`;
+      ${cids.length === 0 ? `<div class="fx-card"><p class="wha-sub">${esc(this.tr("noControllers"))}</p></div>` : `<div class="fx-grid">${rows}</div>`}`;
 
     main.querySelectorAll("[data-cid]").forEach((card) => {
       const cid = card.dataset.cid;
@@ -3445,7 +3453,7 @@ class ScannerPanel extends HTMLElement {
     const now = new Date();
     const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
     main.innerHTML = `
-      <div class="wha-card">
+      <div class="fx-card">
         <h2>${esc(this.tr("logsTitle"))}</h2>
         <div class="wha-row">
           <select class="wha-input" data-lf="cid">
@@ -3465,7 +3473,7 @@ class ScannerPanel extends HTMLElement {
           <button class="wha-btn primary" data-lact="query">${esc(this.tr("query"))}</button>
         </div>
       </div>
-      <div class="wha-card" data-logresult><p class="wha-sub">—</p></div>`;
+      <div class="fx-card" data-logresult><p class="wha-sub">—</p></div>`;
 
     const query = async () => {
       const box = main.querySelector("[data-logresult]");
@@ -3501,7 +3509,7 @@ class ScannerPanel extends HTMLElement {
     wrap.style.cssText =
       "position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:60;";
     const box = document.createElement("div");
-    box.className = "wha-card";
+    box.className = "fx-card";
     box.style.cssText = "max-width:420px;margin:16px;padding:16px;";
     box.innerHTML = `
       <h2 style="margin:0 0 8px">${esc(title)}</h2>
@@ -3571,7 +3579,7 @@ class ScannerPanel extends HTMLElement {
     box.innerHTML = `
       ${logs.truncated ? `<p class="wha-sub">${esc(this.tr("logsTruncated"))}</p>` : ""}
       ${rows
-        ? `<table class="wha-table"><thead><tr>
+        ? `<table class="cx-table"><thead><tr>
             <th>${esc(this.tr("time"))}</th><th>${esc(this.tr("outputs"))}</th><th>${esc(this.tr("decision"))}</th>
             <th>on_met</th><th>off_met</th><th>applied</th><th>${esc(this.tr("byLabel"))}</th><th>${esc(this.tr("logConditions"))}</th><th>${esc(this.tr("readouts"))}</th>
           </tr></thead><tbody>${rows}</tbody></table>`

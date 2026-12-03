@@ -1,18 +1,31 @@
 /* Whole-House State Scanner panel styles.
-   Uses HA theme CSS vars (inherit through the shadow boundary) with
-   hardcoded fallbacks so the page stays usable in odd themes. */
+
+   B lucian migration (2026-12-04, 文羽面板 B 批步 4.1): page chrome rides
+   the tokens.css design system — a verbatim copy of the FumihaHub tokens
+   v2 ships in this static/ dir and is linked first inside the shadow root
+   (shell mode prefers window.FUMIHA.tokensHref; see panel.js). fx-card /
+   fx-grid / cx-table / fx-toast and the :host base typography + fx-*
+   variables all come from there.
+
+   This file keeps only what tokens.css does not cover:
+   - the --wha-* alias bridge (one color source for the drawflow port
+     semantics and the local rules below; aliases resolve to --fx-*),
+   - ssc-specific utilities (wha-sub / wha-row / badge / wha-input),
+   - the editor layout grid + read-only mobile mode,
+   - the drawflow theme adaptation (vendor css untouched; overrides only
+     re-point colors at the aliases). */
 
 :host {
-  display: block;
-  height: 100%;
-  --wha-ok: var(--success-color, #43a047);
-  --wha-bad: var(--error-color, #db4437);
-  --wha-warn: var(--warning-color, #ffa600);
-  --wha-card: var(--card-background-color, #ffffff);
-  --wha-text: var(--primary-text-color, #212121);
-  --wha-sub: var(--secondary-text-color, #727272);
-  --wha-line: var(--divider-color, #e0e0e0);
-  --wha-accent: var(--primary-color, #03a9f4);
+  /* alias bridge → tokens.css variables (hardcoded fallbacks keep the
+     canvas usable if tokens.css ever fails to load) */
+  --wha-ok: var(--fx-ok, #2e7d32);
+  --wha-bad: var(--fx-err, #c62828);
+  --wha-warn: var(--fx-warn, #9a6b00);
+  --wha-card: var(--fx-panel, #ffffff);
+  --wha-text: var(--fx-txt, #1f2933);
+  --wha-sub: var(--fx-sub, #61707d);
+  --wha-line: var(--fx-edge, #d9dee5);
+  --wha-accent: var(--fx-accent, #00778b);
 }
 
 .wha-app {
@@ -21,7 +34,6 @@
   height: 100%;
   min-height: 0;
   color: var(--wha-text);
-  font-family: var(--paper-font-body1_-_font-family, inherit);
 }
 
 /* ---------- top bar ---------- */
@@ -29,37 +41,49 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 16px;
+  padding: 9px 16px;
   border-bottom: 1px solid var(--wha-line);
   background: var(--wha-card);
   flex: none;
   flex-wrap: wrap;
 }
+/* shell chrome B weight (tokens .fx-topbar h1 15px/650) */
 .wha-topbar h1 {
-  font-size: 18px;
-  font-weight: 500;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: 0.2px;
   margin: 0 12px 0 0;
 }
 .wha-topbar .spacer { flex: 1; }
 
+/* cx-btn geometry, ssc class name (pinned by dev/test_routing.py) */
 .wha-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: 1px solid var(--wha-line);
   background: var(--wha-card);
   color: var(--wha-text);
-  border-radius: 6px;
-  padding: 6px 12px;
+  border-radius: 8px;
+  padding: 6px 14px;
+  font: inherit;
   font-size: 13px;
+  min-height: 24px;
   cursor: pointer;
 }
-.wha-btn:hover { border-color: var(--wha-accent); }
+.wha-btn:hover:not(:disabled) { border-color: var(--wha-accent); color: var(--wha-accent); }
 .wha-btn.primary {
   background: var(--wha-accent);
   color: var(--text-on-primary, #fff);
-  border-color: transparent;
+  border-color: var(--wha-accent);
+}
+.wha-btn.primary:hover:not(:disabled) {
+  color: var(--text-on-primary, #fff);
+  filter: brightness(1.08);
 }
 .wha-btn.danger { color: var(--wha-bad); }
-.wha-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.wha-btn.active { border-color: var(--wha-accent); color: var(--wha-accent); font-weight: 600; }
+.wha-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.wha-btn.active { border-color: var(--wha-accent); color: var(--wha-accent); font-weight: 650; }
 
 /* ---------- generic ---------- */
 .wha-main {
@@ -68,65 +92,72 @@
   overflow: auto;
   padding: 12px 16px;
 }
-.wha-card {
-  background: var(--wha-card);
-  border: 1px solid var(--wha-line);
-  border-radius: 10px;
-  padding: 12px 14px;
-  margin-bottom: 12px;
+/* row-embedded card titles (overview cards): tokens styles only the
+   direct-child h2 (.fx-card > h2), these sit inside .wha-row */
+.fx-card .wha-row h2 {
+  font-size: 13.5px;
+  font-weight: 600;
 }
-.wha-card h2 { font-size: 15px; margin: 0 0 8px; font-weight: 600; }
-.wha-card h3 { font-size: 14px; margin: 10px 0 6px; font-weight: 600; }
 .wha-sub { color: var(--wha-sub); font-size: 12px; }
 .wha-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.wha-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
 
+/* status badges — B lucian pill (999px / 650) with tonal color-mix faces
+   (cx-chip tone language; on/off/hold/capture/call carry the semantics) */
 .badge {
   display: inline-block;
-  border-radius: 10px;
+  border-radius: 999px;
   padding: 1px 9px;
   font-size: 12px;
+  font-weight: 650;
   border: 1px solid var(--wha-line);
   color: var(--wha-sub);
 }
-.badge.on { background: rgba(67, 160, 71, 0.15); color: var(--wha-ok); border-color: transparent; }
-.badge.off { background: rgba(219, 68, 55, 0.12); color: var(--wha-bad); border-color: transparent; }
+.badge.on {
+  background: color-mix(in srgb, var(--wha-ok) 15%, transparent);
+  color: var(--wha-ok);
+  border-color: color-mix(in srgb, var(--wha-ok) 40%, transparent);
+}
+.badge.off {
+  background: color-mix(in srgb, var(--wha-bad) 12%, transparent);
+  color: var(--wha-bad);
+  border-color: color-mix(in srgb, var(--wha-bad) 40%, transparent);
+}
 .badge.hold { color: var(--wha-warn); }
-.badge.capture { background: rgba(3, 169, 244, 0.12); color: var(--wha-accent, #03a9f4); border-color: transparent; }
-.badge.clear { background: rgba(127,127,127,.12); color: var(--wha-sub); border-color: transparent; }
-.badge.call { background: rgba(3, 169, 244, 0.12); color: var(--wha-accent, #03a9f4); border-color: transparent; }
-.badge.meta { background: rgba(127,127,127,.12); }
-
-table.wha-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
+.badge.capture,
+.badge.call {
+  background: color-mix(in srgb, var(--wha-accent) 12%, transparent);
+  color: var(--wha-accent);
+  border-color: color-mix(in srgb, var(--wha-accent) 40%, transparent);
 }
-.wha-table th, .wha-table td {
-  text-align: left;
-  padding: 5px 8px;
-  border-bottom: 1px solid var(--wha-line);
-  vertical-align: top;
-}
-.wha-table th { color: var(--wha-sub); font-weight: 500; font-size: 12px; }
-.wha-table tr.overlap td { background: rgba(3, 169, 244, 0.08); }
+.badge.clear { background: color-mix(in srgb, var(--wha-sub) 12%, transparent); }
+.badge.meta { background: color-mix(in srgb, var(--wha-sub) 12%, transparent); }
 
+/* log table = tokens .cx-table; the overlap row highlight is ssc-local */
+.cx-table tr.overlap td {
+  background: color-mix(in srgb, var(--wha-accent) 8%, transparent);
+}
+
+/* cx-input geometry, ssc class name (dense editor forms keep their own
+   widths; tokens .cx-input's 110px default is the metric-page form) */
 .wha-input, select.wha-input, textarea.wha-input {
   border: 1px solid var(--wha-line);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--wha-card, transparent);
   color: var(--wha-text);
-  padding: 6px 8px;
+  padding: 6px 10px;
+  font: inherit;
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
   min-width: 60px;
 }
-.wha-input:focus { outline: 1px solid var(--wha-accent); }
+.wha-input:focus-visible { outline: 2px solid var(--wha-accent); outline-offset: 1px; }
 
 details.wha-json { margin-top: 4px; }
 details.wha-json pre {
-  background: rgba(127,127,127,0.1);
+  background: color-mix(in srgb, var(--wha-sub) 10%, transparent);
   padding: 8px;
-  border-radius: 6px;
+  border-radius: 8px;
+  font-family: var(--fx-mono, ui-monospace, Consolas, monospace);
   font-size: 11.5px;
   max-height: 220px;
   overflow: auto;
@@ -134,24 +165,8 @@ details.wha-json pre {
   word-break: break-all;
 }
 
-.wha-toast {
-  position: fixed;
-  bottom: 24px;
-  left: 50%;
-  transform: translateX(-50%);
-  background: var(--wha-card);
-  color: var(--wha-text);
-  border: 1px solid var(--wha-accent);
-  border-radius: 8px;
-  padding: 10px 18px;
-  font-size: 13px;
-  z-index: 999;
-  max-width: 70vw;
-  box-shadow: 0 4px 16px rgba(0,0,0,0.25);
-}
-.wha-toast.error { border-color: var(--wha-bad); color: var(--wha-bad); }
-
 /* ---------- editor layout ---------- */
+/* B lucian outlined card language: 16px radius, 1px 14% ink border */
 .wha-editor {
   display: flex;
   flex-direction: column;
@@ -165,8 +180,8 @@ details.wha-json pre {
   flex-wrap: wrap;
   padding: 10px 12px;
   background: var(--wha-card);
-  border: 1px solid var(--wha-line);
-  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--wha-text) 14%, transparent);
+  border-radius: 16px;
   margin-bottom: 8px;
 }
 .wha-editor-head label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--wha-sub); }
@@ -194,8 +209,8 @@ details.wha-json pre {
 }
 .wha-palette {
   background: var(--wha-card);
-  border: 1px solid var(--wha-line);
-  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--wha-text) 14%, transparent);
+  border-radius: 16px;
   padding: 10px;
   overflow: auto;
   font-size: 13px;
@@ -210,8 +225,8 @@ details.wha-json pre {
 
 .wha-inspector {
   background: var(--wha-card);
-  border: 1px solid var(--wha-line);
-  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--wha-text) 14%, transparent);
+  border-radius: 16px;
   padding: 10px;
   overflow: auto;
   font-size: 13px;
@@ -222,8 +237,8 @@ details.wha-json pre {
 
 .wha-canvas-wrap {
   position: relative;
-  border: 1px solid var(--wha-line);
-  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--wha-text) 14%, transparent);
+  border-radius: 16px;
   overflow: hidden;
   background: var(--wha-card, #fafafa);
   min-height: 0;
@@ -239,8 +254,8 @@ details.wha-json pre {
   transform: translateX(-50%);
   font-size: 12px;
   color: var(--wha-sub);
-  background: rgba(127,127,127,.12);
-  border-radius: 12px;
+  background: color-mix(in srgb, var(--wha-sub) 12%, transparent);
+  border-radius: 999px;
   padding: 3px 12px;
   pointer-events: none;
 }
@@ -284,7 +299,7 @@ details.wha-json pre {
   font-size: 10px;
   padding: 0 6px;
   border-radius: 8px;
-  background: rgba(127,127,127,.14);
+  background: color-mix(in srgb, var(--wha-sub) 14%, transparent);
   color: var(--wha-sub);
   margin-left: auto;
 }
@@ -526,8 +541,8 @@ details.wha-json pre {
   gap: 6px;
   padding: 9px 12px;
   margin-bottom: 8px;
-  border: 1px solid var(--wha-line, #ccc);
-  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--wha-text) 14%, transparent);
+  border-radius: 16px;
   background: var(--wha-card, #fff);
   color: var(--wha-sub, #666);
   font-size: 12px;
@@ -540,11 +555,11 @@ details.wha-json pre {
   .wha-btn { padding: 10px 12px; font-size: 13px; }
   .wha-main { padding: 8px; }
 
-  /* overview cards: single column */
-  .wha-grid { grid-template-columns: 1fr; }
+  /* overview cards: tokens .fx-grid auto-fit collapses to one column on
+     narrow viewports by itself — no override needed */
 
   /* tables: wrap long ids/values instead of overflowing */
-  .wha-table th, .wha-table td { word-break: break-all; white-space: normal; }
+  .cx-table th, .cx-table td { word-break: break-all; white-space: normal; }
 
   /* editor: read-only view — hide every editing control */
   .wha-palette, .wha-inspector, .wha-editor-head, .wha-reload-note, .wha-edit-only { display: none !important; }
