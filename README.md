@@ -207,6 +207,11 @@ MIT
 
 ## 更新日志 / Changelog
 
+### 0.18.0（2026-12-04）— 面板 B lucian 视觉对齐：接 tokens.css 设计系统（文羽面板 B 批期 4）
+
+- **面板视觉全面对齐文羽家族 B lucian 视觉语言**：`static/tokens.css` 新增=FumihaHub tokens v2 的**逐字副本**（第三副本，与 FumihaHub/FumihaLighting 双仓副本同一同步纪律——改任一侧必须三仓字节同步并 bump 版本）。面板卡面（总览控制器卡/日志卡/编辑器 head/palette/inspector/画布容器）统一 16px 圆角描边卡（1px 14% 墨色描边、无阴影）；状态徽章换 999px 药丸（650 字重 + color-mix 色调面）；按钮/输入框对齐 cx-btn/cx-input 几何；顶栏标题 15px/650（壳 chrome 同款字重）；toast 换 `fx-toast`；日志表换 `cx-table`（吸顶表头 + mono 数值）。壳内模式优先链接壳的 tokens 副本（`window.FUMIHA.tokensHref`，全家族运行时单实例），独立侧边栏模式回退本仓副本。纯 UI 批：REST API、存储、画布交互与节点端口语义（琥珀信号/灰蓝门/绿输出 Blender 惯例）全部不变；`vendor/drawflow.min.*` 零改动（主题适配只在 style.css 覆盖层）。
+- **内部**：`style.css` 退役/薄化（wha-card/wha-grid/wha-table/wha-toast 四组规则退役由 tokens 接管；`:host` 只留 `--wha-*` 别名桥重指向 `--fx-*`；drawflow 覆盖段逐字保留仅换色源）；panel.js DOM 迁移面=`.fx-card`/`.fx-grid`/`.cx-table`/`.fx-toast`（`.wha-app`/`.wha-btn`/`.badge`/`.wha-input`/画布类名保留——dev Playwright 钉与功能依赖，观感在 CSS 层对齐）；移动端总览单列覆盖退役（tokens `fx-grid` auto-fit 窄屏天然收拢为单列）。
+
 ### 0.17.0（2026-11-27）— 决策日志分级：未改变最终布尔的评估折叠不落盘（WHA-FOLD-126）
 
 - **决策日志分级（折叠）**：写入决策日志前 per-output 判定——**applied=True**（判定真实翻转、实体被写入）照记，附新增 `folded` 字段=自该输出上次落盘以来被折叠跳过的未变化评估次数（0 也带上，统一格式）；**applied=False 且 decision 与该输出上次落盘记录相同** → 折叠不落盘，内存计数 +1；**applied=False 但 decision 变了**（off→hold 的取向摇摆、实体没动）→ 照记（附 folded 计数）。capture/clear 事件行不受影响照记。背景：「浴室湿度控制」控制器实测两天写了 1000+ 条且全部 decision=off/applied=False——湿度差传感器 0.1 级跳动就触发全量评估，输出布尔从未变化却每条落盘（日志洪水）。0.13.0 起「hold 也记录」的行为由本版调整：**重复取向的 hold/未变化记录折叠为 folded 计数**。折叠账本=ControllerManager 内存 `{out_id: (decision, folded)}`——不加持久化、不加 Store 字段、不加配置项，重载/重启清零后首条评估视为必记；日志格式向后兼容（只新增可选 `folded` 字段，面板 logs 视图与 REST logs 端点不破坏；`folded` 仅出现在逐输出 decision 行，capture/clear 事件行不携带）。
