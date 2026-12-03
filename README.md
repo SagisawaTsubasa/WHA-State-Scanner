@@ -207,6 +207,14 @@ MIT
 
 ## 更新日志 / Changelog
 
+### 0.18.1（2026-12-04）— 家族 R1 修复批 W 腿：tokens 判据字段换读 + 视觉接缝随批清单（WHA-BLUCIAN-134 R1）
+
+- **tokens 判据字段换读（TF1，[3] 读点半）**：壳内直链判据从 `window.FUMIHA.tokensHref` 换为 `window.FUMIHA.shellTokensHref`（唯一写者=FumihaHub 壳 `_boot()`，写点由家族 F 腿落地；判据与载荷字段拆分——旧 `tokensHref` 同窗任何独立页都可写，读它等于把 token 来源暴露给兄弟页劫持）。独立模式回退本仓副本不变。
+- **fx-toast 层级提升（[1]，P2）**：本地新增 `:host .fx-toast { z-index: 70; }`——tokens 共享件的 toast z-index 20 被自绘确认框遮罩（z-index 60）压住，试运行确认窗内 observe 循环的错误 toast 落在半透明遮罩后不可读；70 无碰撞（层级梯：1 sticky / 5 zoom-fab / 20 tokens toast / 60 确认遮罩）。tokens.css 四仓逐字件不动（本地提升特异性更高且 style.css 后加载）。
+- **`--wha-good` 桥接补第 9 行（[2]）**：`:host` 别名桥补 `--wha-good: var(--fx-ok, #7da35a);`——`.cond-flag .input_1` 置位口此前恒走硬编码 fallback（fallback 取现值，tokens 缺载时渲染逐像素不变、在场时随主题）。
+- **两处内联硬编码色改 tokens（[5]）**：触发器 dead 提示与日志查询失败文案 `style="color:#c62828"` → `style="color:var(--wha-bad)"`（`--wha-bad` 桥 fallback 恰等值，缺载不变、在场随主题暗色）。
+- **内部**：panel.js / style.css 头注同步 `shellTokensHref` 口径；evidence 白名单勘正（WHA 自有探针 `shot_probe.py` 17 断言 + 6 截图归 WHA-BLUCIAN-134 批次目录，不再以 Stockroom 探针充当旁证）。
+
 ### 0.18.0（2026-12-04）— 面板 B lucian 视觉对齐：接 tokens.css 设计系统（文羽面板 B 批期 4）
 
 - **面板视觉全面对齐文羽家族 B lucian 视觉语言**：`static/tokens.css` 新增=FumihaHub tokens v2 的**逐字副本**（第三副本，与 FumihaHub/FumihaLighting 双仓副本同一同步纪律——改任一侧必须三仓字节同步并 bump 版本）。面板卡面（总览控制器卡/日志卡/编辑器 head/palette/inspector/画布容器）统一 16px 圆角描边卡（1px 14% 墨色描边、无阴影）；状态徽章换 999px 药丸（650 字重 + color-mix 色调面）；按钮/输入框对齐 cx-btn/cx-input 几何；顶栏标题 15px/650（壳 chrome 同款字重）；toast 换 `fx-toast`；日志表换 `cx-table`（吸顶表头 + mono 数值）。壳内模式优先链接壳的 tokens 副本（`window.FUMIHA.tokensHref`，全家族运行时单实例），独立侧边栏模式回退本仓副本。纯 UI 批：REST API、存储、画布交互与节点端口语义（琥珀信号/灰蓝门/绿输出 Blender 惯例）全部不变；`vendor/drawflow.min.*` 零改动（主题适配只在 style.css 覆盖层）。
