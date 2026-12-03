@@ -3,7 +3,7 @@
    B lucian migration (2026-12-04, 文羽面板 B 批步 4.1): page chrome rides
    the tokens.css design system — a verbatim copy of the FumihaHub tokens
    v2 ships in this static/ dir and is linked first inside the shadow root
-   (shell mode prefers window.FUMIHA.tokensHref; see panel.js). fx-card /
+   (shell mode prefers window.FUMIHA.shellTokensHref; see panel.js). fx-card /
    fx-grid / cx-table / fx-toast and the :host base typography + fx-*
    variables all come from there.
 
@@ -19,6 +19,7 @@
   /* alias bridge → tokens.css variables (hardcoded fallbacks keep the
      canvas usable if tokens.css ever fails to load) */
   --wha-ok: var(--fx-ok, #2e7d32);
+  --wha-good: var(--fx-ok, #7da35a);
   --wha-bad: var(--fx-err, #c62828);
   --wha-warn: var(--fx-warn, #9a6b00);
   --wha-card: var(--fx-panel, #ffffff);
@@ -589,3 +590,9 @@ details.wha-json pre {
 .trg-legacy .trg-mode-badge { background: #ef6c00; }
 .trg-dead .trg-mode-badge { background: #c62828; }
 .trg-dead.wha-node { box-shadow: inset 0 0 0 2px #c62828; }
+
+/* toast lift (WHA-BLUCIAN-134 R1 [1]): tokens .fx-toast z-index 20 lands
+   under the local confirm overlay (_openConfirm, z-index 60) — error
+   toasts fired inside a confirm dialog must read above it; 70 has no
+   other collision (1 sticky / 5 zoom-fab / 20 tokens toast / 60 overlay) */
+:host .fx-toast { z-index: 70; }

@@ -16,9 +16,12 @@ const API = "/api/sensor_switch_controller";
 const STYLE_URL = `/sensor_switch_controller/style.css${new URL(import.meta.url).search}`;
 // B lucian design tokens (tokens.css = FumihaHub tokens v2 verbatim copy,
 // served from this integration's static/). Inside the FumihaHub shell we
-// link the shell's copy (window.FUMIHA.tokensHref is set before pages
-// mount — one runtime token source for the family); standalone mode falls
-// back to our own copy. Same ?ver= cache buster as STYLE_URL (WHA-F-052).
+// link the shell's copy (window.FUMIHA.shellTokensHref — written only by
+// the shell's _boot() before pages mount; the legacy tokensHref field can
+// be written by any independent page in the window, so it is no longer
+// consumed — SR-BLUCIAN-133 R1 [1] / WHA-BLUCIAN-134 R1 [3]); standalone
+// mode falls back to our own copy. Same ?ver= cache buster as STYLE_URL
+// (WHA-F-052).
 const TOKENS_URL = `/sensor_switch_controller/tokens.css${new URL(import.meta.url).search}`;
 const DF_JS_URL = "/sensor_switch_controller/vendor/drawflow.min.js";
 const DF_CSS_URL = "/sensor_switch_controller/vendor/drawflow.min.css";
@@ -738,7 +741,7 @@ class ScannerPanel extends HTMLElement {
 
   connectedCallback() {
     const root = this.shadowRoot ?? this.attachShadow({ mode: "open" });
-    const tokensHref = window.FUMIHA?.tokensHref || TOKENS_URL;
+    const tokensHref = window.FUMIHA?.shellTokensHref || TOKENS_URL;
     root.innerHTML = `
       <link rel="stylesheet" href="${tokensHref}">
       <link rel="stylesheet" href="${STYLE_URL}">
@@ -1975,7 +1978,7 @@ class ScannerPanel extends HTMLElement {
       ${ed.legacyTrgIds.has(t.id)
         ? `<p class="wha-sub">${esc(this.tr("trgLegacyLabel"))}</p>`
         : t.routes !== undefined && !(t.routes?.conditions || []).length
-        ? `<p class="wha-sub" style="color:#c62828">⚠ ${esc(this.tr("trgBadgeDeadHint"))}</p>`
+        ? `<p class="wha-sub" style="color:var(--wha-bad)">⚠ ${esc(this.tr("trgBadgeDeadHint"))}</p>`
         : `<p class="wha-sub">${esc(this.tr("trgRoutesLabel"))}: ${(t.routes?.conditions || []).length}</p>`}
       <p class="wha-sub">${esc(t.id)}</p>`;
   }
@@ -3490,7 +3493,7 @@ class ScannerPanel extends HTMLElement {
         this._renderLogTable(box);
       } catch (err) {
         // UX-M-04: 失败与"该日无记录"分态展示
-        box.innerHTML = `<p class="wha-sub" style="color:#c62828">${esc(
+        box.innerHTML = `<p class="wha-sub" style="color:var(--wha-bad)">${esc(
           String(err.message || err)
         )}${esc(this.tr("logRetryHint"))}</p>`;
       }
