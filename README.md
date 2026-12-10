@@ -252,9 +252,9 @@ MIT
 ### 0.15.0（2026-11-15）— 保存时告警口径收窄：冷却 off 链面不再经持续门起点拖入
 
 - **face ①（off 条件链挂冷却）告警面收窄**：告警的可达性走查改为**组成员展开面**——不再跟随持续条件的 start/abort 输入边。冷却经「持续门起点」被拖进 off 链的形状（on 支=`and[叶, 冷却]` 武装持续门、门挂在 off 链，如烘干支的防频翻冷却）不再告警：该形状下冷却从不直接裁决 off，off 侧极性陷阱不存在；直接成员/经组成员展开到达 off 链的冷却照旧告警（陷阱真实存在的形状不变）。这是告警口径变化，非行为变化——引擎、校验拒存面、其余四类告警面全部不动。
-- **窄告警面 ①n**：收窄的唯一残余退化形状仍告警——off 链持续门的 start **仅由冷却构成**（直接或经纯冷却组）时冷启动照样恒 True、持续门 N 秒后自行放行再永久压制 on 链（同型陷阱的延迟版），配双向判别钉。
+- **窄告警面 ①n**：收窄的唯一残余退化形状仍告警——off 链持续门的 start **仅由冷却构成**（直接或经纯冷却组）时冷启动照样恒 True、持续门 N 秒后自行放行再永久压制 on 链（同型陷阱的延迟版）。
 - **随批加固**：遗留 `scan_interval` 形态 `int(inf)` 的 `OverflowError` 补入捕获元组（`1e999` 载荷入 400/invalid 面，不再逃成 500/setup 失败）；无时区 `last_flip` 播种按 R2#1 同款 `as_utc` 规整+装载清洗补可解析性丢弃（手改 ISO 不再让冷却门逐拍 TypeError 永久 fail-closed）。
-- 真机批次 WHA-DEMIRROR-122 步骤二配套（八控制器判断图增量经 PUT 身份保持重放，见批次记录）；R1 复审随批修复（清扫旗标 reset 极性改「在家」叶，见批次记录）。
+- 真机批次 WHA-DEMIRROR-122 步骤二配套（八控制器判断图增量经 PUT 身份保持重放，见批次记录）；随批修复（清扫旗标 reset 极性改「在家」叶）。
 
 ### 0.14.0（2026-11-14）— 状态节点批：倒计时、次数余量、累计计数
 
@@ -294,10 +294,10 @@ MIT
 
 **修复**
 - **实体下拉可读性**：编辑器检查器列 320px→360px——HA 前端 2026.1 的 picker 浮层宽度跟随字段容器（`--body-width` 由 JS 内联锁定，两重 shadow 无法从面板侧覆盖），拉宽宿主列是唯一纯 CSS 通道；各处实体输入下拉浮层随之达标
-- P3 清偿（复验 R3）：README 试运行措辞残留 + `trialRun` 孤儿键；无 hass 时 `tr()` 补浏览器语言兜底（en 界面不再透出中文）；冷却翻转史去抖 stub 改判别钉（回退同步写不再全绿）；`check_panel_strings.mjs` 接入 CI（面板 i18n 防线生效）；日历告警面过滤 disabled 条件（恒 True 的 disabled 日历不再误报，disabled 非日历门不再虚增「其他可唤醒」判定）
+- README 试运行措辞修正 + `trialRun` 孤儿键清理；无 hass 时 `tr()` 补浏览器语言兜底（en 界面不再透出中文）；冷却翻转史去抖改回归校验（回退同步写不再全绿）；`check_panel_strings.mjs` 接入 CI（面板 i18n 防线生效）；日历告警面过滤 disabled 条件（恒 True 的 disabled 日历不再误报，disabled 非日历门不再虚增「其他可唤醒」判定）
 
 **内部**
-- 存储版本 v7→v8（`_migrate_controller_v8` 挂入全部迁移链）；smoke 新增 v8 剥键、PUT 容忍+warning、observe/决策记录无 readings 断言与 F-346 双判别钉；`_async_evaluate_output` 签名去 readings 参数
+- 存储版本 v7→v8（`_migrate_controller_v8` 挂入全部迁移链）；smoke 新增 v8 剥键、PUT 容忍+warning、observe/决策记录无 readings 断言；`_async_evaluate_output` 签名去 readings 参数
 
 ### 0.11.0（2026-10-31）— cooldown 关侧陷阱防御、日历门唤醒、翻转史持久化、编辑器预览只读化
 
@@ -314,7 +314,7 @@ MIT
 - PUT 更新控制器后清扫被删输出/类型切换遗留的注册表幽灵条目（与 DELETE 同款 best-effort）
 - NOT 组下的空组不再发「不贡献」误导告警（恒 True 语义与文档对齐）
 - binary_sensor 输出的 `manual_override` 死键保存时丢弃；面板类型切换时同步清零；触发器「死」徽章扩展覆盖「连了但到不了输出」的路由；日志错误提示文案进双语字典
-- P3 清偿（复验 R2）：README 正文三处同步试运行只读化语义；空组保存告警排除已停用组（引擎侧 disabled 恒 True，不再误报）；面板 en 字典去重、`hass 未就绪` 提示进双语字典；冷却翻转史落盘改 1 秒去抖合并写（突发翻转不再逐次全表重写）；面板卸载不再对已触发的 started 监听 unsub（消除 error_log 噪音）；补 config_flow / binary_sensor / 面板 i18n 测试钉与 F-323/F-324 判别钉
+- README 正文三处同步试运行只读化语义；空组保存告警排除已停用组（引擎侧 disabled 恒 True，不再误报）；面板 en 字典去重、`hass 未就绪` 提示进双语字典；冷却翻转史落盘改 1 秒去抖合并写（突发翻转不再逐次全表重写）；面板卸载不再对已触发的 started 监听 unsub（消除 error_log 噪音）；补 config_flow / binary_sensor / 面板 i18n 回归校验
 
 **元数据**
 - `iot_class` 改为 `local_push`（0.5.0 起纯事件驱动）；`force_evaluate` 服务描述与翻译同步（不再提轮询定时器）
@@ -436,14 +436,13 @@ MIT
 - `_rerun_targets` 积压合并的首轮语义：被吞掉的定向评估不再错误扩成全量（smoke 抓获）
 
 ### 0.5.2
-- 修复 0.5.1 触发器画布节点的三轮审查发现（11 条，全部收口）：
+- 修复 0.5.1 触发器画布节点的 11 项问题：
   - inspector 触发器表单 `fi()` 参数错位——attribute/from/to 值不回填、every_seconds/offset 渲染字面 "number" 且类型退化文本（P1）
   - 清空数值字段经 `Number("")===0` 误写 0，改为空串即删除该字段（P2）
   - 太阳事件标签翻译键 `triggerSunEvent` 缺失（P2）
   - 输出列 x 地板改按「组列 x + 节点最大宽 + 间距」推导（820），窄画布不再与组节点重叠（P2）
   - 数值输入补 min/max（对齐 schema 10~86400 / ±86400），节点摘要不再展示越界值（P3）
   - 删除表格遗留孤儿方法、noTriggers/date/limit 死键、只写死的 trgToNode 反向 Map、changelog 空 0.4.2 标题（P3）
-- 审查：wb-reviewer（DeepSeek V4.1 Flash）三轮循环至全部严重度零新发现
 
 ### 0.5.1
 - **触发器画布节点化**：触发器不再是配置区的表格条目，改为流程画布最左列的独立节点（0 端口，不参与逻辑连线——它驱动整轮评估）；palette 三段（添加触发器/条件/输出），点击触发器节点在 inspector 按类型编辑参数，禁用时节点置灰；删除配置区表格
