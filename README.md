@@ -226,13 +226,13 @@ MIT
 - **保存时告警面扩展（off 链持续条件 start 恒真化，①n）**：恒真贡献者判据从纯冷却族扩至——停用成员、无常量窗口 `for` 的常量叶（每拍恒真）、带 `for` 的常量叶（满窗后延迟恒真，同陷阱的延迟版）、`initial` 为真且无复位的旗标、作为触发器信号锚点的组（引擎合并器恒放行，空组同然）——OR 组混入任一恒真成员即告警、AND 组需全部成员恒真；均 warn-only 不拒存（F-597 停用成员、F-641 常量叶与 F-661 本批扩展一并落在 0.17.0 内）。
 - **内部**：三处日志入口（触发评估环、试运行、服务 API 单输出）同步过折叠门；smoke 四段随折叠改造判别探针（有向路由=折叠计数差分、首评门=账本键差分、多实体第二实体监听=计数探针，判别力不降）+ 新增折叠分级钉段（三级判定、applied 同决策刷新、重建未知必记）；`dev/mutation_check.py` 新增 M9/M10 变异（折叠禁用回退/计数恒零）红证实，两处 subprocess 捕获显式 UTF-8（本机 GBK locale 下基线解码崩溃修复）。
 
-### 0.16.0（2026-11-15）— 文羽服务动作节点 + trip 条件叶族 + 四条 P3 清偿（WHA-FUMIHA-NODE-125）
+### 0.16.0（2026-11-15）— 文羽服务动作节点 + trip 条件叶族
 
-**R1 复审随批修复（2026-11-15，P2×2+P3×8 全清）**
-- **trip_day/trip_duration 补 on 前提（P2）**：两叶契约=「on 且 …」，实现缺 `state=="on"` 判断——trip_count off 时 `day_n`/`since` 属性键保留但值为 None（跨仓实证 binary_sensor.py），回家后属性缺失要么误判要么每评估打不可用告警。R1 修复后 off=正常判定 False 静默（不 WARN），on 期内属性缺失才走显式不可用告警面；判别钉两态。
-- **服务节点需参服务面（P2）**：服务输出不带 `service_data`，而二级下拉曾把含必填参数的服务（如本集成的 `force_evaluate`）列为可选——运行时每周期必失败且只有 ERROR 日志可见。修复=三面并用：面板二级下拉过滤 `fields` 含 `required:true` 的服务（描述符形态经 HA 2026.1.3 `helpers/service.py:async_get_all_descriptions` 实证=services.yaml 原样透传）；保存时 WARN「含必填参数，仅支持零参服务」（服务端 `Service.schema` 的 `vol.Required` 判据，覆盖 API 手写面）；README 契约明示。已存的需参服务保留可选+「需参数」不可用标注（不吞值）。
-- **随批 P3×6**：trip_on 移出壁钟唤醒层（无时钟边却信用=face ②/⑤ 失语，trip_on-only 链恢复告警）；F-471 信用对「空非信号组」收窄（引擎判空非锚组恒 False，空组门不再给信用，信号锚点豁免保留判别钉）；①n 判据 disabled 成员视作常量 True（全 disabled 组=常量真 start 的延迟陷阱不再漏报，文案随判据改写「恒真化」）；trip_day 的 day 拒浮点/布尔（int(2.5)=2/int(true)=1 的静默改写面）；ghost 域二级下拉保留已存 service（展示面不再吞值）；draggable_inputs=false 加真实鼠标回归钉+文档串反修。
-- 接线钉：保存告警 POST/PUT 端点级钉（helper-only 钉抓不住接线回归）。
+**随批修复（2026-11-15）**
+- **trip_day/trip_duration 补 on 前提**：两叶契约=「on 且 …」，实现缺 `state=="on"` 判断——trip_count off 时 `day_n`/`since` 属性键保留但值为 None（跨仓实证 binary_sensor.py），回家后属性缺失要么误判要么每评估打不可用告警。修复后 off=正常判定 False 静默（不 WARN），on 期内属性缺失才走显式不可用告警面。
+- **服务节点需参服务面**：服务输出不带 `service_data`，而二级下拉曾把含必填参数的服务（如本集成的 `force_evaluate`）列为可选——运行时每周期必失败且只有 ERROR 日志可见。修复=三面并用：面板二级下拉过滤 `fields` 含 `required:true` 的服务（描述符形态经 HA 2026.1.3 `helpers/service.py:async_get_all_descriptions` 实证=services.yaml 原样透传）；保存时 WARN「含必填参数，仅支持零参服务」（服务端 `Service.schema` 的 `vol.Required` 判据，覆盖 API 手写面）；README 契约明示。已存的需参服务保留可选+「需参数」不可用标注（不吞值）。
+- **其他修复**：trip_on 移出壁钟唤醒层（无时钟边却信用=face ②/⑤ 失语，trip_on-only 链恢复告警）；倒计时唤醒信用对「空非信号组」收窄（引擎判空非锚组恒 False，空组门不再给信用）；①n 判据 disabled 成员视作常量 True（全 disabled 组=常量真 start 的延迟陷阱不再漏报，文案随判据改写「恒真化」）；trip_day 的 day 拒浮点/布尔（int(2.5)=2/int(true)=1 的静默改写面）；ghost 域二级下拉保留已存 service（展示面不再吞值）；draggable_inputs=false 补真实鼠标交互回归防护与文档串修正。
+- 接线加固：保存告警 POST/PUT 端点级回归防护。
 
 **原始批（同日）**
 
@@ -240,13 +240,13 @@ MIT
 - **📞 文羽服务动作输出（fumiha_service）**：画布输出列新节点——不建实体，条件链满足（on 门升沿，off 门优先同翻转优先级）即经服务总线 `hass.services.async_call` 调用所选 `{domain, service}`（blocking）。**两级下拉做在节点体内**（非编辑表单）：一级=文羽系**内置名单**（fumiha_hub/fumiha_lighting/sensor_switch_controller/stockroom/trip_count/auto_night_light/glm_quota/lux_balance/filter_life_tracker/deepseek_usage/water_heater_optimizer，闭集）∩ 实际已装（没装自然就没有）；二级=该集成当前注册的服务（运行时快照）。校验面=domain 必在内置名单（拒存）、service 必填；**所选集成缺装/服务不存在=显式不可用面**——保存时 WARN（不拒存，卸载集成不 brick 控制器）+运行时 ERROR 日志且门保持期每周期重试（错误必须响，禁静默回落）。边沿账本为运行态（重启后仍真门重放一次，决策日志可见）。无实体=不计首次评估门（服务输出控制器装载即评估，不等 30s 兜底）。决策日志新决策值 `call`（日志过滤与徽章同步）。
 - **🧳🗓⌛ trip 条件叶三新（trip_on/trip_day/trip_duration）**：读 trip_count 出差 binary_sensor 的 state 与 `day_n`/`since` 属性——**出差中**=state on；**出差第 N 天**=on 且 day_n==N（语义权威在 trip_count 侧的跨点判定，WHA 只镜像值）；**段时长**=on 且 (now−since)≥N 小时（1–8760h）。普通叶语义：支持 `for`、**可作信号起点**（路由目标合法）。trip_count 缺装/实体不可用/属性缺失=**显式不可用面**（限频 WARN + False，禁静默回落）——trip_count v0.3.0 未部署期间属预期。唤醒：段时长在 since+N h 自唤醒、第 N 天在本地午夜自唤醒（跨点时刻若非午夜，出差实体的状态/属性事件触发器兜底——shortcut 注记在引擎）。告警面接线：trip 叶入壁钟唤醒层（face ②/⑤ 不再对纯 trip 链误报）。
 
-**随批清偿（P3 挂账四条）**
-- **F-471**：倒计时的唤醒信用不再无条件——start 门空（纯复位倒计时）或门成员在步进判据下恒死（`_flag_branch_verdict` 逐成员判）的倒计时不再给 face ②/⑤ 记为唤醒源（门永不可能启动=永不自唤醒，告警面不再失语）。
-- **F-472**：同一评估周期主 pass+收敛重步 pass 各自的快照事件改为**按 pass 顺序拼接**进决策日志——同 id 的 capture+clear 在同周期发生时不再互相覆盖丢行（三处入口同步）。
-- **F-473**：坏 deadline（不可解析 ISO）在播种口置 None 后**自愈写回 hub 表**（内存表即时+去抖落盘）——不再每重启重复告警。
-- **F-556**：窄告警面 ①n 的「start 仅由冷却构成」判据按组极性分判——**AND 组=all()、OR 组=any()**：OR 组混入任一冷却成员即构成冷启动恒 True 的延迟版陷阱（旧 all() 漏报），配红绿判别钉。README「翻转冷却」条口径同步。
+**其他修复**
+- 倒计时的唤醒信用不再无条件——start 门空（纯复位倒计时）或门成员在步进判据下恒死（`_flag_branch_verdict` 逐成员判）的倒计时不再给 face ②/⑤ 记为唤醒源（门永不可能启动=永不自唤醒，告警面不再失语）。
+- 同一评估周期主 pass+收敛重步 pass 各自的快照事件改为**按 pass 顺序拼接**进决策日志——同 id 的 capture+clear 在同周期发生时不再互相覆盖丢行（三处入口同步）。
+- 坏 deadline（不可解析 ISO）在播种口置 None 后**自愈写回 hub 表**（内存表即时+去抖落盘）——不再每重启重复告警。
+- 窄告警面 ①n 的「start 仅由冷却构成」判据按组极性分判——**AND 组=all()、OR 组=any()**：OR 组混入任一冷却成员即构成冷启动恒 True 的延迟版陷阱（旧 all() 漏报）。README「翻转冷却」条口径同步。
 
-**内部**
+**其他**
 - 存储零迁移（服务输出配置随 outputs 列表入既有 controllers 主存储，STORE_VERSION 保持 9）；面板 LANG +15 键/语言（221 键对账）；`draggable_inputs=false`（节点体内 select 可交互）；`dev/test_fumiha.py` DOM 冒烟钉入仓（trip 叶信号口双端同向+两级下拉+不可用面+调色板路径）；smoke 新增五段（trip schema/engine/hazard+service schema/engine）。
 
 ### 0.15.0（2026-11-15）— 保存时告警口径收窄：冷却 off 链面不再经持续门起点拖入
