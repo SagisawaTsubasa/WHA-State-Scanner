@@ -30,12 +30,15 @@ Thumbs.db
 # DOM 冒烟钉——准入 JS 与 CSS 反向的复发防线，WHA-SNAPSHOT-121 R1-1）；
 # dev/test_fumiha.py 已于 0.16.0 步2 解禁入仓（trip 叶信号口+文羽服务节点体
 # 两级下拉+显式不可用面的 DOM 冒烟钉——R6 双端同向核对防线）；
+# dev/test_priority.py 已于 0.19.0 解禁入仓（优先级合成节点画布钉：动态端子/
+# 加减/真指针拖拽重排+连线迁移/保存→重载往返）；
 # dev/ 其余本地工具仍不入库
 dev/*
 !dev/test_routing.py
 !dev/mutation_check.py
 !dev/test_ports.py
 !dev/test_fumiha.py
+!dev/test_priority.py
 /*.png
 
 .zcode/

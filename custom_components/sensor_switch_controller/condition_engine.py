@@ -52,6 +52,7 @@ from .const import (
     COND_COUNTDOWN,
     COND_FLAG,
     COND_LITERAL,
+    COND_PRIORITY,
     COND_QUOTA,
     COND_SNAPSHOT,
     COND_TRIP_DAY,
@@ -66,7 +67,7 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
-GROUP_TYPES = ("and", "or", "not")
+GROUP_TYPES = ("and", "or", "not", COND_PRIORITY)
 
 # Cap for the per-date sun event cache.
 _SUN_CACHE_MAX = 16
@@ -110,6 +111,11 @@ class ConditionEngine:
     - A ``visited`` set guards against circular group references.
     - OR groups are *not* short-circuited: every leaf is evaluated on every
       cycle so that FOR timers keep a fresh, correct start time.
+    - Priority groups (0.19.0) are *not* short-circuited either: every
+      member evaluates on every cycle (same freshness rule), and the
+      verdict is the FIRST true member in list order (index 0 = highest
+      priority; the decision trace carries a synthetic "<group>→<winner>"
+      key naming the hit terminal for log provenance).
     - FOR timers are keyed by condition id and cleared whenever a condition
       stops being satisfied; rebuilding the engine (options reload) resets
       all timers.
@@ -700,6 +706,17 @@ class ConditionEngine:
                     True if any(v is True for v in verdicts)
                     else None if any(v is None for v in verdicts) else False
                 )
+            if ctype == COND_PRIORITY:
+                # first non-False verdict wins (order = priority); a
+                # leading None keeps the verdict unknown — mirror of the
+                # runtime first-true merge and _flag_branch_verdict
+                verdict = False
+                for v in verdicts:
+                    if v is False:
+                        continue
+                    verdict = v
+                    break
+                return verdict
             # not: passes only when NO member is true (engine :532)
             return (
                 False if any(v is True for v in verdicts)
@@ -1106,6 +1123,26 @@ class ConditionEngine:
                 return all(results)
             if ctype == "or":
                 return any(results)
+            if ctype == COND_PRIORITY:
+                # Every member was already evaluated above — no
+                # short-circuit (same FOR/duration freshness rule as OR
+                # groups, design note above). Verdict = FIRST true member
+                # in list order (index 0 = highest priority); all false
+                # → False. Disabled members evaluate True via _evaluate_id,
+                # so a disabled member at the top simply wins (mirrors HA
+                # semantics, same convention as the OR face).
+                winner = None
+                for member, met in zip(members, results):
+                    if met:
+                        winner = member
+                        break
+                if trace is not None and cond_id and isinstance(winner, str):
+                    # Hit-terminal provenance: a synthetic dict key the
+                    # decision-log dump renders verbatim; exact-key
+                    # consumers (observe coloring, per-id lookups) never
+                    # match it, so it is inert everywhere else.
+                    trace[f"{cond_id}→{winner}"] = True
+                return winner is not None
             # not (HA semantics): passes only when NO member is true.
             return not any(results)  # not
 

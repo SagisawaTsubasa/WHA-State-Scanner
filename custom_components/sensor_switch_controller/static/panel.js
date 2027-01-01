@@ -137,6 +137,7 @@ const LANG = {
     condCooldown: "翻转冷却",
     condCalendar: "日历",
     condNot: "NOT 组",
+    condPriority: "优先级合成",
     condDuration: "持续（满 N 秒）",
     condDebounce: "防抖（静默 N 秒）",
     cooldownSeconds: "冷却秒数",
@@ -254,6 +255,14 @@ const LANG = {
     svcNeedsArgs: "⚠ 所选服务含必填参数——服务输出不带参数，调用会每周期失败；请改选零参服务",
     svcPickHint: "选集成→选服务；连上条件线即生效（升沿调用一次）",
     svcInspectorNote: "集成与服务在画布节点体内选择（非本表单）",
+    priorityHint: "优先级合成：端子自上而下优先级递减（顺序=优先级，无权重）；每个端子每周期全量求值（禁短路），判定=第一个为真的端子（全假→假）。＋/－ 加减端子（2~8 个）；拖动端子旁的序号可重排优先级，已有连线跟着端子走，不断线。",
+    priorityTermAdd: "加一个端子",
+    priorityTermRemove: "减一个端子",
+    priorityMaxTerminals: "端子已达上限（8 个）",
+    priorityMinTerminals: "端子已达下限（2 个）",
+    priorityDragHint: "拖动序号重排优先级",
+    priorityNoSignal: "连线被拒：优先级合成没有信号口；每个端子口只接一根成员线。",
+    priorityBusyTerminal: "连线被拒：该端子已接了一根线（每端子一根成员线；可用拖动重排）。",
   },
   en: {
     appTitle: "Whole-House State Scanner",
@@ -361,6 +370,7 @@ const LANG = {
     condCooldown: "Flip cooldown",
     condCalendar: "Calendar",
     condNot: "NOT group",
+    condPriority: "Priority merge",
     condDuration: "Hold duration",
     condDebounce: "Debounce",
     cooldownSeconds: "Cooldown seconds",
@@ -478,6 +488,14 @@ const LANG = {
     svcNeedsArgs: "⚠ The chosen service requires arguments — the service output sends none, so every call would fail; pick a zero-argument service",
     svcPickHint: "Pick integration → service; wire conditions to activate (one call per rising edge)",
     svcInspectorNote: "Integration and service are picked on the canvas node body (not this form)",
+    priorityHint: "Priority merge: terminals rank top-down (order = priority, no weights); every terminal evaluates every cycle (no short-circuit) and the verdict is the FIRST true terminal (all false → false). ＋/－ add/remove terminals (2–8); drag a terminal's number to re-rank priority — existing wires follow the terminal, nothing disconnects.",
+    priorityTermAdd: "Add a terminal",
+    priorityTermRemove: "Remove a terminal",
+    priorityMaxTerminals: "Terminal limit reached (8)",
+    priorityMinTerminals: "At the terminal minimum (2)",
+    priorityDragHint: "Drag the number to re-rank priority",
+    priorityNoSignal: "Wire rejected: a priority merge has no signal port; each terminal carries exactly one member wire.",
+    priorityBusyTerminal: "Wire rejected: this terminal already has a wire (one member wire per terminal; drag to re-rank instead).",
   },
 };
 
@@ -519,6 +537,7 @@ const TYPE_LABEL_KEY = {
   and: "condAnd",
   or: "condOr",
   not: "condNot",
+  priority: "condPriority",
 };
 
 const TYPE_ICON = {
@@ -544,11 +563,21 @@ const TYPE_ICON = {
   and: "⊕",
   or: "⊗",
   not: "¬",
+  priority: "≡",
 };
 
 const TRIGGER_ICON = { state: "⚡", time: "🕐", sun: "🌤", homeassistant: "🏠" };
 const TRIGGER_LABEL_KEY = { state: "triggerState", time: "triggerTime", sun: "triggerSun", homeassistant: "triggerStart" };
 const isGroupType = (t) => t === "and" || t === "or" || t === "not";
+// 优先级合成 (0.19.0) is deliberately NOT in isGroupType: its terminals
+// are DYNAMIC per-member input ports (one wire each), not the fixed
+// members/signal dual-port of and/or/not — every type-dispatched face
+// below carries an explicit priority branch instead.
+const isPriorityType = (t) => t === "priority";
+// mirror of PRIORITY_MEMBER_MAX in const.py — the pairing test
+// (tests/test_priority.py::test_priority_terminal_cap_matches_panel_constant)
+// fails otherwise. Extension point: change it on BOTH faces.
+const PRIORITY_MAX = 8;
 
 // Stateful step nodes (0.14.0): primary gate key per kind (reset is
 // "reset_conditions" for all three). Single source for the canvas import,
@@ -670,6 +699,11 @@ function conditionSummary(cond, tr) {
     case "trip_duration":
       text = `${cond.entity_id || "?"}｜≥ ${cond.hours ?? "?"}h`;
       break;
+    case "priority": {
+      const n = (cond.conditions || []).length;
+      text = `${TYPE_ICON.priority || ""}${n}${trk("summaryMembers")}`;
+      break;
+    }
     default:
       text = `${(cond.conditions || []).length}${trk("summaryMembers")}`;
   }
@@ -1208,7 +1242,7 @@ class ScannerPanel extends HTMLElement {
               .join("")}
             <h3>${esc(this.tr("logicGroups"))}</h3>
             <p class="wha-sub" style="margin:0 0 6px">${esc(this.tr("logicGroupHint"))}</p>
-            ${["and", "or", "not"]
+            ${["and", "or", "not", "priority"]
               .map((tp) => `<button class="wha-btn" data-add-cond="${tp}">${TYPE_ICON[tp]} ${esc(this.tr(TYPE_LABEL_KEY[tp]))}</button>`)
               .join("")}
             <h3>${esc(this.tr("addOutput"))}</h3>
@@ -1621,6 +1655,14 @@ class ScannerPanel extends HTMLElement {
         // port exists
         return this.tr("snapshotNoSignal");
       }
+    if (cond.type === "priority") {
+      // 优先级合成 (0.19.0): no signal port at all; every terminal is a
+      // single-wire member port — rejections name the right fix
+      if (ed.nodeToTrg.has(Number(e.output_id))) {
+        return this.tr("priorityNoSignal");
+      }
+      return this.tr("priorityBusyTerminal");
+    }
     if (cond.type === "compare") {
       // wrong source kind (not a snapshot/literal) or a second wire on a
       // single-value A/B port — both land in the same explanation
@@ -2149,6 +2191,19 @@ class ScannerPanel extends HTMLElement {
         }
       }
     }
+    // priority terminals (0.19.0): member wire i lands on input_(i+1) —
+    // port order IS the priority order (the 8 cap mirrors the schema; a
+    // hand-built config cannot exceed it because validate rejects it)
+    for (const cond of conds) {
+      if (!isPriorityType(cond.type)) continue;
+      const pid = ed.condToNode.get(cond.id);
+      (cond.conditions || []).forEach((m, i) => {
+        const mid = ed.condToNode.get(m);
+        if (mid && pid && i < PRIORITY_MAX) {
+          df.addConnection(String(mid), String(pid), "output_1", `input_${i + 1}`);
+        }
+      });
+    }
     for (const cond of conds) {
       if (cond.type !== "compare") continue;
       const did = ed.condToNode.get(cond.id);
@@ -2322,6 +2377,26 @@ class ScannerPanel extends HTMLElement {
         .filter(Boolean);
       const head = ed.df.container?.querySelector(`#node-${nid} [data-nbody]`);
       if (head) head.textContent = conditionSummary(cond, (k) => this.tr(k));
+      continue;
+    }
+    // priority live sync (0.19.0): members derive in PORT ORDER — one
+    // (single) wire per terminal, input_1 = members[0] = highest priority
+    for (const cond of ed.controller.conditions || []) {
+      if (!isPriorityType(cond.type)) continue;
+      const nid = ed.condToNode.get(cond.id);
+      if (nid === undefined) continue;
+      const inputs = data[String(nid)]?.inputs || {};
+      cond.conditions = Object.keys(inputs)
+        .sort((a, b) => Number(a.slice(6)) - Number(b.slice(6)))
+        .map((p) =>
+          (inputs[p]?.connections || [])
+            .map((c) => ed.nodeToCond.get(Number(c.node)))
+            .find(Boolean)
+        )
+        .filter(Boolean);
+      cond.terminals = Object.keys(inputs).length;
+      const pbody = ed.df.container?.querySelector(`#node-${nid} [data-nsum]`);
+      if (pbody) pbody.textContent = conditionSummary(cond, (k) => this.tr(k));
     }
     // keep an open duration inspector's start/abort indicators live (WHA-F-218)
     if (ed.selected?.condId) {
@@ -2369,10 +2444,12 @@ class ScannerPanel extends HTMLElement {
       if (
         dst.type === "duration" || dst.type === "flag" ||
         dst.type === "snapshot" || dst.type === "compare" || dst.type === "literal" ||
-        isStatefulType(dst.type)
+        isStatefulType(dst.type) || isPriorityType(dst.type)
       ) {
         // 0.13.0/0.14.0: data/stateful nodes carry no signal port (literal
-        // has no inputs at all) — same rejection face as duration/flag
+        // has no inputs at all) — same rejection face as duration/flag.
+        // 0.19.0: a priority merge has no signal port either — with ≥3
+        // terminals its input_3 is a plain MEMBER port, never a signal sink
         return false;
       }
       if (isGroupType(dst.type)) {
@@ -2384,6 +2461,26 @@ class ScannerPanel extends HTMLElement {
     }
     if (srcIsCond) {
       if (dstIsTrg) return false;
+      if (dstIsCond) {
+        const dst = ed.controller.conditions.find(
+          (c) => c.id === ed.nodeToCond.get(Number(e.input_id))
+        );
+        if (dst && isPriorityType(dst.type)) {
+          // 优先级合成端子 (0.19.0): EVERY input port index is a live
+          // member terminal (input_3 included when the node has ≥3
+          // terminals) — the generic input_3 rejection below must not
+          // fire. One wire per terminal (single-value ports, like
+          // duration start/abort — a second wire would be silently
+          // dropped on export)
+          if (!/^input_\d+$/.test(e.input_class)) return false;
+          try {
+            const nd = ed.df.getNodeFromId(String(e.input_id));
+            return (nd?.inputs?.[e.input_class]?.connections || []).length <= 1;
+          } catch {
+            return true;
+          }
+        }
+      }
       if (e.input_class === "input_3") return false;
       if (dstIsCond) {
         const dst = ed.controller.conditions.find(
@@ -2436,7 +2533,7 @@ class ScannerPanel extends HTMLElement {
         }
         if (dst && dst.type === "duration") {
           // start/abort are single-value ports: a second wire into the same
-          // input would be silently dropped on export (WHA-F-024)
+          // input would be silently dropped on export
           if (e.input_class !== "input_1" && e.input_class !== "input_2") {
             return false;
           }
@@ -2448,7 +2545,7 @@ class ScannerPanel extends HTMLElement {
           }
         }
         // leaf gates have no gate-input semantics: a wire here would be
-        // silently dropped on export (WHA-F-019)
+        // silently dropped on export (historical silent-drop defect)
         return false;
       }
       if (dstIsOut) return e.input_class === "input_1" || e.input_class === "input_2";
@@ -2483,6 +2580,16 @@ class ScannerPanel extends HTMLElement {
 
   _condNodeHtml(cond) {
     const group = isGroupType(cond.type);
+    // priority (0.19.0): summary + terminal add/remove buttons in the body
+    // (the buttons fence their mousedown off from drawflow's node drag —
+    // see _bindPriorityButtons)
+    const bodyInner = cond.type === "priority"
+      ? `<span data-nsum>${esc(conditionSummary(cond, (k) => this.tr(k)))}</span>
+        <span class="wha-prio-btns">
+          <button type="button" class="wha-prio-btn" data-prio="add" title="${esc(this.tr("priorityTermAdd"))}">＋</button>
+          <button type="button" class="wha-prio-btn" data-prio="sub" title="${esc(this.tr("priorityTermRemove"))}">－</button>
+        </span>`
+      : esc(conditionSummary(cond, (k) => this.tr(k)));
     return `
       <div class="wha-node-body-wrap">
         <div class="wha-node-head">
@@ -2490,7 +2597,7 @@ class ScannerPanel extends HTMLElement {
           <span data-nhead>${esc(this.tr(TYPE_LABEL_KEY[cond.type]))}</span>
           ${group ? "" : `<span class="wha-node-tag">${esc(cond.type)}</span>`}
         </div>
-        <div class="wha-node-body" data-nbody>${esc(conditionSummary(cond, (k) => this.tr(k)))}</div>
+        <div class="wha-node-body" data-nbody>${bodyInner}</div>
       </div>`;
   }
 
@@ -2517,6 +2624,34 @@ class ScannerPanel extends HTMLElement {
 
   _dfAddCondNode(cond, y) {
     const ed = this._editor;
+    if (cond.type === "priority") {
+      // 优先级合成 (0.19.0): one input port PER TERMINAL, ordered — port
+      // index IS the priority rank (input_1 = highest). The fixed 3-input
+      // group shape below does not apply (no signal port; no dead slot).
+      const ports = Math.max(
+        2,
+        Math.min(
+          PRIORITY_MAX,
+          Number(cond.terminals) || Math.max(2, (cond.conditions || []).length)
+        )
+      );
+      cond.terminals = ports; // model stays in lockstep with the canvas
+      const nodeId = ed.df.addNode(
+        cond.type,
+        ports,
+        1,
+        560,
+        y,
+        "wha-node cond-node cond-priority",
+        { condId: cond.id },
+        this._condNodeHtml(cond)
+      );
+      ed.nodeToCond.set(nodeId, cond.id);
+      ed.condToNode.set(cond.id, nodeId);
+      this._labelPriorityPorts(nodeId, ports);
+      this._bindPriorityButtons(nodeId);
+      return nodeId;
+    }
     // Port model (0.7.3): groups carry BOTH the members port (input_1)
     // and the trigger signal port (input_3) — dual mode, symmetric mutual
     // exclusion, empty groups may take signals directly. Duration keeps
@@ -2550,6 +2685,236 @@ class ScannerPanel extends HTMLElement {
       : "leaf";
     this._labelNodePorts(nodeId, kind);
     return nodeId;
+  }
+
+  _labelPriorityPorts(nodeId, n) {
+    // rank tags on every terminal: the number doubles as the drag handle
+    // (the grip) — existing labels are updated in place so re-numbering
+    // after add/remove/reorder never duplicates spans
+    const el = this._editor?.df?.container?.querySelector(`#node-${nodeId}`);
+    if (!el) return;
+    const box = el.querySelector(".inputs");
+    if (!box) return;
+    const dots = [...box.querySelectorAll(".input")];
+    dots.forEach((dot, i) => {
+      let grip = dot.querySelector(".wha-prio-grip");
+      if (!grip) {
+        grip = document.createElement("span");
+        grip.className = "wha-port-label wha-prio-grip";
+        grip.textContent = String(i + 1);
+        grip.title = this.tr("priorityDragHint");
+        dot.appendChild(grip);
+        this._priorityBindGrip(nodeId, grip);
+      }
+      grip.textContent = String(i + 1);
+      grip.dataset.prioGrip = String(i + 1);
+    });
+  }
+
+  _bindPriorityButtons(nodeId) {
+    // ＋/－ in the node body: adjust the terminal count (2..PRIORITY_MAX).
+    // drawflow starts a NODE DRAG from any non-INPUT/SELECT mousedown
+    // inside a node (draggable_inputs=false branch verified against the
+    // vendor) — fence the buttons off with stopPropagation.
+    const el = this._editor?.df?.container?.querySelector(`#node-${nodeId}`);
+    if (!el) return;
+    for (const btn of el.querySelectorAll("[data-prio]")) {
+      btn.addEventListener("mousedown", (e) => e.stopPropagation());
+      btn.addEventListener("touchstart", (e) => e.stopPropagation());
+      btn.addEventListener("click", () => {
+        if (btn.dataset.prio === "add") this._priorityAddTerminal(nodeId);
+        else this._priorityRemoveTerminal(nodeId);
+      });
+    }
+  }
+
+  _priorityPortNames(nodeId) {
+    // live port names, sorted by index (input_1..input_N)
+    const nd = this._editor.df.getNodeFromId(String(nodeId));
+    return Object.keys(nd?.inputs || {}).sort(
+      (a, b) => Number(a.slice(6)) - Number(b.slice(6))
+    );
+  }
+
+  _priorityAddTerminal(nodeId) {
+    const ed = this._editor;
+    const condId = ed.nodeToCond.get(Number(nodeId));
+    const cond = ed.controller.conditions.find((c) => c.id === condId);
+    if (!cond) return;
+    const names = this._priorityPortNames(nodeId);
+    if (names.length >= PRIORITY_MAX) {
+      this.toast(this.tr("priorityMaxTerminals"), true);
+      return;
+    }
+    ed.df.addNodeInput(String(nodeId)); // vendor: appends input_(N+1)
+    cond.terminals = names.length + 1;
+    ed.dirty = true;
+    this._labelPriorityPorts(nodeId, cond.terminals);
+    this._refreshNodeBody(Number(nodeId));
+  }
+
+  _priorityRemoveTerminal(nodeId) {
+    const ed = this._editor;
+    const condId = ed.nodeToCond.get(Number(nodeId));
+    const cond = ed.controller.conditions.find((c) => c.id === condId);
+    if (!cond) return;
+    const names = this._priorityPortNames(nodeId);
+    if (names.length <= 2) {
+      this.toast(this.tr("priorityMinTerminals"), true);
+      return;
+    }
+    // vendor removeNodeInput: drops the port AND its wires (each removed
+    // via removeSingleConnection → connectionRemoved fires → counters and
+    // live sync stay honest) and renumbers the remaining ports contiguously
+    ed.df.removeNodeInput(String(nodeId), names[names.length - 1]);
+    cond.terminals = names.length - 1;
+    ed.dirty = true;
+    // the renumber moved wires across port names — re-derive the panel's
+    // per-port wire counters (they key by port class) and the model order
+    this._rebuildPortWireCount();
+    this._labelPriorityPorts(nodeId, cond.terminals);
+    this._refreshNodeBody(Number(nodeId));
+    this._syncFromWires();
+  }
+
+  _priorityBindGrip(nodeId, grip) {
+    // drag the rank tag to re-order terminals (0.19.0 requirement 3).
+    // Pointer-events drag with setPointerCapture; mousedown/touchstart are
+    // stopPropagation-fenced so drawflow never sees the gesture (it would
+    // otherwise start a wire from the underlying port dot or drag the node).
+    grip.addEventListener("mousedown", (e) => e.stopPropagation());
+    grip.addEventListener("touchstart", (e) => e.stopPropagation());
+    grip.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const ed = this._editor;
+      const el = ed.df?.container?.querySelector(`#node-${nodeId}`);
+      const box = el?.querySelector(".inputs");
+      if (!box) return;
+      const dots = [...box.querySelectorAll(".input")];
+      const fromIdx = dots.findIndex((d) => d.contains(grip));
+      if (fromIdx < 0) return;
+      grip.setPointerCapture(e.pointerId);
+      grip.classList.add("wha-prio-dragging");
+      let toIdx = fromIdx;
+      const move = (ev) => {
+        let best = fromIdx;
+        let bestDist = Infinity;
+        dots.forEach((d, i) => {
+          const r = d.getBoundingClientRect();
+          const mid = r.top + r.height / 2;
+          const dist = Math.abs(ev.clientY - mid);
+          if (dist < bestDist) {
+            bestDist = dist;
+            best = i;
+          }
+        });
+        if (best !== toIdx) {
+          dots.forEach((d, i) => d.classList.toggle("drop-target", i === best));
+          toIdx = best;
+        }
+      };
+      const up = () => {
+        grip.releasePointerCapture(e.pointerId);
+        grip.classList.remove("wha-prio-dragging");
+        dots.forEach((d) => d.classList.remove("drop-target"));
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        if (toIdx !== fromIdx) this._priorityReorderTerminals(nodeId, fromIdx, toIdx);
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+    });
+  }
+
+  _priorityReorderTerminals(nodeId, fromIdx, toIdx) {
+    // Terminal drag-drop surgery (no vendor reorder API — implemented in
+    // this wrapper layer; vendor/drawflow.min.js stays untouched):
+    //   1. live data: rebuild node.inputs under the new port order (each
+    //      port object CARRIES its connections, so wires move with it);
+    //   2. source nodes: rewrite each wire's back-reference (the target
+    //      input port name stored on the source's output port);
+    //   3. DOM: reorder + renumber the port dots (normal flow → visual
+    //      order follows; the node height adapts natively);
+    //   4. SVG: renumber the input-side class on every connection landing
+    //      here (updateConnectionNodes re-anchors paths from the classes
+    //      and the new DOM positions);
+    //   5. re-derive panel counters and the model (members order = new
+    //      port order — the evaluation semantics follow the new rank).
+    const ed = this._editor;
+    const df = ed.df;
+    const nid = String(nodeId);
+    const node = df.drawflow.drawflow[df.module].data[nid];
+    if (!node) return;
+    const oldNames = Object.keys(node.inputs).sort(
+      (a, b) => Number(a.slice(6)) - Number(b.slice(6))
+    );
+    if (
+      fromIdx === toIdx ||
+      fromIdx < 0 || toIdx < 0 ||
+      fromIdx >= oldNames.length || toIdx >= oldNames.length
+    ) {
+      return;
+    }
+    const order = oldNames.slice(); // old names in the NEW order
+    const [moved] = order.splice(fromIdx, 1);
+    order.splice(toIdx, 0, moved);
+    const rename = new Map(); // oldName → newName
+    order.forEach((oldName, i) => rename.set(oldName, `input_${i + 1}`));
+    // 1) live data rebuild
+    const nextInputs = {};
+    for (const oldName of order) nextInputs[rename.get(oldName)] = node.inputs[oldName];
+    node.inputs = nextInputs;
+    // 2) source-side back-references (entry shapes differ across vendor
+    // versions: target-side {node, input} / source-side {node, output} —
+    // rewrite whichever field carries the port name)
+    for (const oldName of oldNames) {
+      const newName = rename.get(oldName);
+      if (newName === oldName) continue;
+      for (const conn of node.inputs[newName].connections) {
+        const srcData = df.drawflow.drawflow[df.module].data[String(conn.node)];
+        const srcPort = srcData?.outputs?.[conn.input] || srcData?.outputs?.[conn.output];
+        if (!srcPort) continue;
+        for (const back of srcPort.connections) {
+          if (String(back.node) !== nid) continue;
+          if (back.output === oldName) back.output = newName;
+          else if (back.input === oldName) back.input = newName;
+        }
+      }
+    }
+    // 3) DOM reorder + class renumber
+    const el = df.container.querySelector(`#node-${nodeId}`);
+    const box = el?.querySelector(".inputs");
+    if (box) {
+      const dots = {};
+      for (const dot of box.querySelectorAll(".input")) {
+        const cls = [...dot.classList].find((c) => /^input_\d+$/.test(c));
+        if (cls) dots[cls] = dot;
+      }
+      for (const oldName of order) {
+        const dot = dots[oldName];
+        if (!dot) continue;
+        dot.classList.remove(oldName);
+        dot.classList.add(rename.get(oldName));
+        box.appendChild(dot); // append in the new order (normal flow)
+      }
+    }
+    // 4) SVG input-side class renumber
+    for (const g of df.container.querySelectorAll(`.connection.node_in_node-${nodeId}`)) {
+      const inClass = [...g.classList].find((c) => /^input_\d+$/.test(c));
+      if (inClass && rename.has(inClass)) {
+        g.classList.remove(inClass);
+        g.classList.add(rename.get(inClass));
+      }
+    }
+    // 5) re-render paths from the new DOM geometry, then re-derive the
+    // panel counters (keyed by port class) and the model member order
+    df.updateConnectionNodes(`node-${nodeId}`);
+    this._labelPriorityPorts(nodeId, order.length);
+    this._rebuildPortWireCount();
+    ed.dirty = true;
+    this._syncFromWires();
+    this._refreshNodeBody(Number(nodeId));
   }
 
   _dfAddOutNode(out, x, y) {
@@ -2747,6 +3112,9 @@ class ScannerPanel extends HTMLElement {
     } else if (type === "trip_duration") {
       cond.entity_id = "";
       cond.hours = 24;
+    } else if (type === "priority") {
+      cond.conditions = [];
+      cond.terminals = 2;
     } else {
       cond.conditions = [];
     }
@@ -2811,7 +3179,14 @@ class ScannerPanel extends HTMLElement {
       const cond = ed.controller.conditions.find((c) => c.id === condId);
       if (!cond) return;
       if (head) head.textContent = this.tr(TYPE_LABEL_KEY[cond.type]);
-      if (body) body.textContent = conditionSummary(cond, (k) => this.tr(k));
+      if (isPriorityType(cond.type)) {
+        // priority body hosts the ＋/－ strip — only the summary span is
+        // text-refreshed (a textContent wipe would delete the buttons)
+        const pbody = el.querySelector("[data-nsum]");
+        if (pbody) pbody.textContent = conditionSummary(cond, (k) => this.tr(k));
+      } else if (body) {
+        body.textContent = conditionSummary(cond, (k) => this.tr(k));
+      }
     } else if (outId) {
       const out = ed.controller.outputs.find((o) => o.entity_id === outId);
       if (!out) return;
@@ -2957,16 +3332,20 @@ class ScannerPanel extends HTMLElement {
     const cond = ed.controller.conditions.find((c) => c.id === sel.condId);
     if (!cond) return;
     const isGroup = isGroupType(cond.type);
+    const isPriority = isPriorityType(cond.type);
     const f = cond.for || { hours: 0, minutes: 0, seconds: 0 };
     box.innerHTML = `
       ${isGroup ? "" : datalist}
       <h3>${esc(this.tr(TYPE_LABEL_KEY[cond.type]))}</h3>
       <label class="field field-inline"><input type="checkbox" data-insk="enabled" ${cond.enabled !== false ? "checked" : ""}> ${esc(this.tr("enabledLabel"))}</label>
       <label class="field"><span>${esc(this.tr("label"))}</span><input class="wha-input" data-insk="label" value="${esc(cond.label || "")}"></label>
-      ${isGroup
-        ? `<p class="wha-sub">${esc(this.tr("members"))}: ${(cond.conditions || []).length}</p>`
-        : this._condFieldsHtml(cond)}
-      ${isGroup || cond.type === "duration" || cond.type === "debounce" || cond.type === "flag" || isStatefulType(cond.type)
+      ${isPriority
+        ? `<p class="wha-sub">${esc(this.tr("members"))}: ${(cond.conditions || []).length} / ${cond.terminals ?? 2}</p>
+           <p class="wha-sub">${esc(this.tr("priorityHint"))}</p>`
+        : isGroup
+          ? `<p class="wha-sub">${esc(this.tr("members"))}: ${(cond.conditions || []).length}</p>`
+          : this._condFieldsHtml(cond)}
+      ${isGroup || isPriority || cond.type === "duration" || cond.type === "debounce" || cond.type === "flag" || isStatefulType(cond.type)
         ? ""
         : `<label class="field"><span>${esc(this.tr("forDuration"))}</span><span class="wha-row">
             <input class="wha-input" type="number" min="0" max="24" style="width:64px" data-for="hours" value="${esc(f.hours)}">:
@@ -3225,7 +3604,23 @@ class ScannerPanel extends HTMLElement {
     for (const cond of ed.controller.conditions) {
       const nid = ed.condToNode.get(cond.id);
       if (!nid) continue;
-      if (isGroupType(cond.type)) {
+      if (isPriorityType(cond.type)) {
+        // 优先级合成 (0.19.0): members derive in PORT ORDER (one wire per
+        // terminal); terminals persist the port count so an unwired extra
+        // terminal survives the save→reload round-trip
+        const inputs = data[String(nid)]?.inputs || {};
+        const names = Object.keys(inputs).sort(
+          (a, b) => Number(a.slice(6)) - Number(b.slice(6))
+        );
+        cond.conditions = names
+          .map((p) =>
+            (inputs[p]?.connections || [])
+              .map((c) => ed.nodeToCond.get(Number(c.node)))
+              .find(Boolean)
+          )
+          .filter(Boolean);
+        cond.terminals = Math.max(2, names.length);
+      } else if (isGroupType(cond.type)) {
         cond.conditions = nodeRefs(nid, "input_1");
       } else if (cond.type === "flag") {
         cond.set_conditions = nodeRefs(nid, "input_1");

@@ -36,7 +36,13 @@ output that calls ``{domain, service}`` on the service bus instead of
 flipping an entity — the domain is a closed built-in list
 (FUMIHA_SERVICE_DOMAINS) and the save-time installed/registered checks are
 WARN-only (an integration uninstalled after saving must not brick the
-controller load); the runtime missing-service face is an ERROR log.
+controller load); the runtime missing-service face is an ERROR log. Since
+0.19.0 there is a ``priority`` group (优先级合成): its member list order IS
+the priority (index 0 highest) — the engine evaluates every member every
+cycle (no short-circuit, same rule as OR groups) and the verdict is the
+FIRST true member; ``terminals`` (2..8) persists the canvas port count and
+must never be smaller than the wired member count (a larger member list
+would be silently re-derived shorter by the next canvas save).
 """
 
 from __future__ import annotations
@@ -65,6 +71,7 @@ from .const import (
     COND_NOT,
     COND_NUMERIC_STATE,
     COND_OR,
+    COND_PRIORITY,
     COND_QUOTA,
     COND_SNAPSHOT,
     COND_TRIP_DAY,
@@ -106,6 +113,7 @@ from .const import (
     OUTPUT_BINARY_SENSOR,
     OUTPUT_FUMIHA_SERVICE,
     OUTPUT_SWITCH,
+    PRIORITY_MEMBER_MAX,
     QUOTA_MAX,
     SUN_OFFSET_LIMIT,
     STATEFUL_GATE_KEYS,
@@ -148,7 +156,7 @@ LEAF_TYPES = (
     # origins (deliberately NOT in NON_SIGNAL_TYPES)
     *TRIP_TYPES,
 )
-GROUP_TYPES = (COND_AND, COND_OR, COND_NOT)
+GROUP_TYPES = (COND_AND, COND_OR, COND_NOT, COND_PRIORITY)
 # NOT signal origins (R2-7): timing gates latch/hold internal state and
 # the 0.13.0 data nodes carry no signal port on the canvas — a trigger
 # route naming one is hand-written, can never fire meaningfully and would
@@ -964,6 +972,48 @@ def _validate_condition(cond) -> dict:
         if not result[gate_key] and not result[CONF_RESET_CONDITIONS]:
             _fail(f"状态节点条件必须提供 {gate_key} 或 {CONF_RESET_CONDITIONS}")
 
+    elif ctype == COND_PRIORITY:
+        # 优先级合成组 (0.19.0)：members 顺序=优先级（index 0 最高）。成员
+        # 列表规则与 and/or/not 组一致（条件 id 字符串、不重复）；端子数上限
+        # 在这里是硬校验——画布按 terminals 渲染输入口，members 超出端子数的
+        # 部分会在下一次画布保存时被静默重导出掉（历史静默丢弃缺陷同族），
+        # 所以多/少都要显式拒存。空 members 临时放行（未连线的起点形态，与
+        # and/or/not 组同面，空组告警面孔覆盖）。
+        members = cond.get("conditions") or []
+        if not isinstance(members, list):
+            _fail("优先级组条件的成员必须是列表")
+        if not all(isinstance(m, str) for m in members):
+            _fail("组条件的成员必须是条件 id 字符串")
+        if len(set(members)) != len(members):
+            _fail("组条件的成员不能重复")
+        if len(members) > PRIORITY_MEMBER_MAX:
+            _fail(
+                f"优先级组条件最多 {PRIORITY_MEMBER_MAX} 个端子（成员）"
+            )
+        terminals = cond.get("terminals")
+        if terminals is None:
+            # hand-built / partial configs without the field: derive from
+            # the wired members (canvas floor 2)
+            terminals = max(2, len(members))
+        else:
+            if isinstance(terminals, float) and not terminals.is_integer():
+                _fail("优先级组条件的 terminals 必须是整数")
+            try:
+                terminals = int(terminals)
+            except (OverflowError, TypeError, ValueError):
+                _fail("优先级组条件的 terminals 必须是整数")
+            if not 2 <= terminals <= PRIORITY_MEMBER_MAX:
+                _fail(
+                    f"优先级组条件的 terminals 必须在 2-{PRIORITY_MEMBER_MAX} 之间"
+                )
+            if terminals < len(members):
+                _fail(
+                    "优先级组条件的 terminals 不得少于已连线的成员数"
+                    f"（{len(members)}）：超出的成员会被画布静默丢弃"
+                )
+        result["terminals"] = terminals
+        result["conditions"] = list(members)
+
     else:  # and / or / not
         members = cond.get("conditions") or []
         # an EMPTY group is provisionally allowed here: trigger-logic mode
@@ -1199,6 +1249,16 @@ def _flag_branch_verdict(
                         if any(v is True for v in verdicts)
                         else None if any(v is None for v in verdicts) else False
                     )
+                elif ctype == COND_PRIORITY:
+                    # first non-False member wins (order = priority); a
+                    # leading None (unknown) keeps the branch unknown —
+                    # mirrors the engine's first-true merge
+                    verdict = False
+                    for v in verdicts:
+                        if v is False:
+                            continue
+                        verdict = v
+                        break
                 else:  # not: passes only when NO member is true (engine :500)
                     verdict = (
                         False
@@ -1361,7 +1421,7 @@ def _start_armed_by_cooldown(
     all-disabled group is a CONSTANT-TRUE start — the same delayed
     off-polarity trap as the pure-cooldown composition, and the old
     skip-then-empty→False shape silently exempted it from every warning
-    face. Merge follows the group's OWN polarity (F-556): an AND holds
+    face. Merge follows the group's OWN polarity: an AND holds
     only when every member arms (all), but an OR already reads True at
     cold start from ONE True-dominating member (a cooldown, a constant
     leaf, a signal anchor, ...), so any() is the honest predicate.
@@ -1438,7 +1498,7 @@ def _start_armed_by_cooldown(
             bool(cond.get(CONF_INITIAL, False))
             and not cond.get(CONF_RESET_CONDITIONS)
         )
-    if ctype not in (COND_AND, COND_OR):
+    if ctype not in (COND_AND, COND_OR, COND_PRIORITY):
         # shortcut: constant-true shapes kept OUT of this predicate, each
         # needing knowledge this boolean walk does not have (ledger: next
         # WHA review batch, upgrade when a real config shows the shape):
@@ -1464,14 +1524,17 @@ def _start_armed_by_cooldown(
     if not members:
         return False  # empty non-signal group = constant False (R6-3): no trap
     path = _path | {start_ref}
-    # F-556: the merge follows the group's OWN polarity — an AND holds only
+    # the merge follows the group's OWN polarity — an AND holds only
     # when every member arms (all), but an OR already reads True at cold
     # start from ONE cooldown member (the constant-True cooldown dominates
     # the OR verdict), so the trap exists with a single cooldown member and
     # any() is the honest predicate. The old all() let
     # "OR[cooldown, live leaf]" save silently while the delayed off-polarity
     # trap stayed live. Disabled members join as True (R1#5).
-    if ctype == COND_OR:
+    if ctype in (COND_OR, COND_PRIORITY):
+        # priority joins the OR polarity: its verdict reads True once ANY
+        # member arms while every earlier member stays false — one cooldown
+        # member suffices, any() is the honest predicate
         return any(
             _start_armed_by_cooldown(m, by_id, signal_covered, path)
             for m in members
@@ -1520,15 +1583,17 @@ def _warn_static_hazards(
 ) -> None:
     """Save-time static hazard warnings — NEVER rejecting (the upgrade
     compatibility rule is warn-only, same as the flag dead-branch history):
-    existing legal configs must keep saving after an upgrade. Five faces,
-    each judged on the graph its claim needs (they are NOT one shared
-    graph, R2#1): face ④ the live evaluation-edge set, face ① its OFF-chain
-    subset (both R3#2 — disabled subtrees pruned, direct chains still
-    warn), face ③ the topological routing set, face ② both — the
-    topological set for the signal-coverage arm (wiring is topology) and,
-    in the wakeup arm, wall-clock gates from the topological set
-    (pure clock/state computations, R3#1) versus evaluation-born timers
-    from the live set (dead branches start nothing). Details at each face:
+    existing legal configs must keep saving after an upgrade. Faces ①–⑤
+    are judged on output-reachable graphs, each on the graph its claim
+    needs (they are NOT one shared graph, R2#1): face ④ the live
+    evaluation-edge set, face ① its OFF-chain subset (both R3#2 — disabled
+    subtrees pruned, direct chains still warn), face ③ the topological
+    routing set, face ② both — the topological set for the signal-coverage
+    arm (wiring is topology) and, in the wakeup arm, wall-clock gates from
+    the topological set (pure clock/state computations, R3#1) versus
+    evaluation-born timers from the live set (dead branches start
+    nothing). Faces ⑥–⑧ are node-local — they judge the node's
+    OWN member list without walking any output chain. Details at each face:
 
     ① cooldown on an off-chain — the off-side polarity trap (the defect this
     batch was filed for): with no flip history the cooldown reads True, and
@@ -1556,6 +1621,25 @@ def _warn_static_hazards(
     snapshot wakeup and step_snapshots runs only inside an existing cycle,
     R6-fix#2), so the output evaluates once at startup and then only on
     manual evaluate.
+    ⑥ a stateful node (countdown/quota/tally) whose primary gate or reset
+    list carries more than one member: gate_any (condition_engine,
+    the stateful step) is a plain OR over the list with rising-edge
+    semantics — 任一成员沿即触发/复位, and a multi-member list written with
+    AND intent silently changes meaning (live instance: two countdowns
+    with two-member start gates latched their verdicts and suppressed the
+    output for 13 days). AND intent must wrap the members in an and group
+    and reference the group as the single member.
+    ⑦ a NOT group with more than one member: the engine's NOT is
+    a NOR — ``not any(results)`` (任一成员真即假), so ¬(A∧B∧C) intent via
+    a bare multi-member NOT is always wrong; wrap the conjunction in an
+    and group and NOT the group (live instance: two multi-member NOT
+    reset gates were constant-False).
+    ⑧ a flag whose set or reset list carries more than one member
+    : step_flags treats each list as an OR (任一真，reset 优先),
+    same silent-AND-intent trap as face ⑥ (live instance: the away flag's
+    multi-member set gate turned its 06-08 window into pass-through).
+    Disabled nodes are skipped in ⑥–⑧ (same clemency as face ④ / the
+    flag dead-branch face R2-3 — an inert anchor never evaluates).
     """
     signal_covered = {
         member
@@ -1702,7 +1786,7 @@ def _warn_static_hazards(
         # off=[D], D=duration(start=C), C=cooldown directly or via a group
         # whose own polarity lets a cooldown dominate: AND needs ALL
         # members composed of cooldowns, OR needs just ONE (the constant-
-        # True cooldown dominates the OR verdict, F-556). follow_gate_
+        # True cooldown dominates the OR verdict). follow_gate_
         # inputs=False above no longer drags C onto the off chain, but
         # this degenerate shape keeps the polarity trap with a delay:
         # cold start C reads True (no flip history), so D arms itself N
@@ -1908,6 +1992,64 @@ def _warn_static_hazards(
                 "链可达的条件",
                 trg_label,
                 member_label,
+            )
+
+    # ⑥⑦⑧ node-local list-semantics faces (warn-only): the engine
+    # reads every multi-member gate list as a plain OR — the stateful step's
+    # gate_any (rising edge), the NOT group's not-any (NOR), the flag step's
+    # set/reset scans (set any-true, reset wins) — so a list written with
+    # AND intent silently changes meaning instead of erroring. That is how
+    # the live ctrl_50ffcd96 latched two countdown verdicts and suppressed
+    # its output for 13 days, and how its two NOT reset gates went
+    # constant-False. Node-local on purpose: the hazard lives in the node's
+    # own member list, not in any output chain (an unwired stateful node
+    # still mis-steps the moment someone reads its verdict). Disabled nodes
+    # are skipped — same clemency as face ④ / the flag dead-branch face
+    # (R2-3): an inert anchor never evaluates, so warning about it judges a
+    # dead branch. Single-member lists stay silent: a one-member list is
+    # exactly equivalent to the AND wrap it might replace.
+    for cond in conditions:
+        if cond["type"] not in STATEFUL_TYPES or cond.get("enabled") is False:
+            continue
+        node_label = cond.get("label") or cond["id"]
+        gate_key = STATEFUL_GATE_KEYS[cond["type"]]
+        for key in (gate_key, CONF_RESET_CONDITIONS):
+            members = cond.get(key) or []
+            if len(members) <= 1:
+                continue
+            _LOGGER.warning(
+                "状态节点「%s」的 %s 列表有 %d 个成员：列表为 OR 语义（任一"
+                "成员上升沿即触发/复位），AND 意图请包 and 组再以单成员引用",
+                node_label,
+                key,
+                len(members),
+            )
+    for cond in conditions:
+        if cond["type"] != COND_NOT or cond.get("enabled") is False:
+            continue
+        members = cond.get("conditions") or []
+        if len(members) <= 1:
+            continue
+        _LOGGER.warning(
+            "NOT 组「%s」有 %d 个成员：NOT 组为 NOR（任一成员真即假），合"
+            "取取反请包 and 组再以单成员 not 引用",
+            cond.get("label") or cond["id"],
+            len(members),
+        )
+    for cond in conditions:
+        if cond["type"] != COND_FLAG or cond.get("enabled") is False:
+            continue
+        node_label = cond.get("label") or cond["id"]
+        for key in (CONF_SET_CONDITIONS, CONF_RESET_CONDITIONS):
+            members = cond.get(key) or []
+            if len(members) <= 1:
+                continue
+            _LOGGER.warning(
+                "旗标「%s」的 %s 列表有 %d 个成员：set/reset 列表为 OR 语义"
+                "（任一真，reset 优先），AND 意图请包 and 组",
+                node_label,
+                key,
+                len(members),
             )
 
 

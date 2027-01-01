@@ -14,6 +14,7 @@
 - **可视化流程图编辑器** — 条件→组→输出拖线连线（Drawflow），节点点击即改参数，刷新状态只读染色（绿=满足/红=不满足，不动作不写日志），「立即评估」确认后才真实动作（输出徽章显示决策）
 - **触发器可连线路由（0.7.0，0.10.0 起强制显式）** — 触发器是画布上的信号源：信号线连到条件或逻辑组的「信号」口开始评估；信号覆盖了哪些门，就沿链唤醒哪些输出；未连线=不评估，到期唤醒同样定向（逻辑组：连信号=触发合并贯通，连成员=条件判定）。0.10.0 起遗留全量评估（routes 缺省）与「留空监听整个传感器池」均废弃：routes 与触发实体（可逗号分隔多实体）必须显式声明
 - **条件规则库** — `numeric_state`、`state`、`time`、`sun`、`template`、`cooldown`、`calendar`、`duration`（持续满 N 秒，TON）、`debounce`（静默 N 秒）、`snapshot`（快照记忆）、`literal`（常量）、`compare`（双端求值）、`countdown`（倒计时锁存）、`quota`（次数余量）、`tally`（累计计数）十五类叶子，支持 `AND`/`OR`/`NOT` 嵌套组合
+- **优先级合成组（0.19.0）** — 特殊组节点 `priority`：端子自上而下优先级递减（顺序即优先级，无权重）；每周期全量求值所有端子（禁短路，FOR/持续计时保持新鲜），判定=第一个为真的端子（全假→假）；节点体 ＋/－ 加减端子（2~8 个，高度自适应）；拖动端子序号重排优先级，已有连线跟随端子迁移不断线；决策日志逐条件明细以 `<组>→<胜者>` 键溯源命中端子
 - **多路输出** — 一个控制器可生成多个开关或二进制传感器；`off_conditions` 优先于 `on_conditions`（防抖动）
 - **决策日志** — 判定变化时逐输出写入独立 JSONL（applied 翻转或 decision 变化才落盘，未变化的重复评估折叠为 folded 计数；含触发源实体与状态变化、逐条件求值明细、applied/override 标记；0.11.0 及以前的旧记录另含全池读数快照），面板内可直接查询
 - **手动覆盖** — 开关类型支持可选的手动强制控制
@@ -24,6 +25,7 @@
 - **Sidebar web panel** — overview / visual flow editor / decision-log viewer, fully built-in, zero CDN
 - **Visual flow editor** — wire condition→group→output on a Drawflow canvas; click a node to edit it; the read-only status refresh colors nodes (green=met / red=unmet, no actuation); "evaluate now" actuates behind a confirm (decision badges on outputs)
 - **Condition library** — `numeric_state`, `state`, `time`, `sun`, `template`, `cooldown`, `calendar`, `duration` (hold N seconds, TON), `debounce` (quiet N seconds), `snapshot` (memory of one moment), `literal` (constant), `compare` (two-input verdict), `countdown` (timed latch), `quota` (budget gate), `tally` (pass-through counter) — fifteen leaf types, plus `AND`/`OR`/`NOT` nesting
+- **Priority merge group (0.19.0)** — special `priority` group node: terminals rank top-down (order IS the priority, no weights); every terminal evaluates every cycle (no short-circuit — FOR/duration timers stay fresh), verdict = the first true terminal (all false → false); ＋/－ buttons add/remove terminals (2–8, node height adapts); drag a terminal's rank number to re-order — existing wires follow the terminal without disconnecting; the decision log's per-condition detail names the hit terminal via a `<group>→<winner>` key
 - **Multiple outputs** — switches and binary sensors per controller; `off_conditions` win over `on_conditions` (anti-flapping)
 - **Decision log** — decision-tiered JSONL (applied flips and decision changes log; unchanged repeats fold into a folded counter) with firing entity + state change, per-condition verdicts, applied/override flags (records up to 0.11.0 also carry a full-pool readings snapshot); queryable in the panel
 - **Manual override** — optional per-switch manual control lock
@@ -206,6 +208,19 @@ MIT
 *Built with [Kimi](https://kimi.moonshot.cn) by Moonshot AI · Author: [@SagisawaTsubasa](https://github.com/SagisawaTsubasa)*
 
 ## 更新日志 / Changelog
+
+### 0.19.1（2027-01-02）— 多成员门列表静态危害告警（warn-only）
+
+- **保存时三类静态危害告警（只告警、不拒存）**：① 倒计时/次数余量/累计计数的开始门（start/consume/count_conditions）与复位门（reset_conditions）成员多于 1 个 → 该列表为 OR 语义（任一成员上升沿即触发/复位），AND 意图请包 and 组再以单成员引用；② NOT 组成员多于 1 个 → NOT 组为 NOR（任一成员真即假），合取取反请包 and 组再以单成员 not 引用；③ 旗标 set/reset 列表成员多于 1 个 → set/reset 列表为 OR 语义（任一真，reset 优先），AND 意图请包 and 组。背景=现网湿度控制两 countdown 的多成员 start 门按 OR 误用，verdict 锁存压制输出 13 天（同族根因的静态防线，防再犯）。停用节点不告警，单成员列表零噪音，告警只写日志、保存照常成功。
+- **内部**：schema `_warn_static_hazards` 新增 ⑥⑦⑧ 三个节点局部告警面（引擎 gate_any / not-any / set-reset 扫描语义的校验侧镜像钉）；新增 `tests/test_list_semantics.py`（三告警钉+一静默钉）；manifest 0.19.0→0.19.1。
+
+### 0.19.0（2026-12-13）— 优先级合成组节点（type: priority）
+
+- **新组节点「优先级合成」（priority）**：members 数组顺序=优先级（index 0 最高，无权重字段）；**每周期全量求值所有 members（禁短路）**——与 OR 组同纪律，FOR/持续计时器需要每拍新鲜求值；verdict=第一个为真的 member，全假→False；`enabled: false` 的 member 沿用引擎既有约定（视为 True，排首位时直接胜出）。members 可为条件 id 或嵌套条件（与既有组同规则）；作为触发器信号锚点时沿用组族贯通语义（画布不提供信号口，API/手写配置生效）。
+- **画布交互三件**：①端子自上而下=优先级递减（每端子独立输入口，序号标签兼拖拽把手）；②节点体 ＋/－ 按钮加减端子（下限 2、上限 8，节点高度自适应）；③**连线状态下拖动端子重排**——端子拖到目标位→端口重编号→已有连线跟随端子迁移（不断线）→求值语义按新顺序生效。drawflow 无端子重排 API，重排在 panel.js 包装层自实现（数据重建/源端回引改写/DOM 重排/SVG 类名重编号/重画五步），每端子单根成员线（重复连线显式拒绝并提示）；`vendor/drawflow.min.*` 零改动。
+- **配置与校验**：新 `terminals` 字段（2..8）持久化端子数，未连线的空余端子跨保存往返不丢；schema 硬校验 members ≤8 且 terminals ≥ 已连线成员数（超出端子的成员会被下一次画布保存静默重导出——历史静默丢弃缺陷同族，显式拒存）；空 members 沿用组临时放行面。既有全部节点类型（and/or/not/flag/countdown/duration/quota/tally/snapshot/compare 等）求值与序列化语义不变。
+- **决策日志溯源**：命中端子以合成键 `<组id>→<member id>: true` 写入逐条件明细（面板「条件明细」JSON 直接可读）；exact-key 消费者（实时染色等）天然不受影响。
+- **内部**：引擎 `_evaluate_cond`/`_static_cond` 与 schema `_flag_branch_verdict`/`_start_armed_by_cooldown`（OR 极性面）四处求值镜像同步加分派；GROUP_TYPES 双面（engine/schema）与 controller 信号锚定 gate_types 同步扩容；panel.js 端口标签/连线合法性/实时同步/导出/加载重建/inspector 六面接线；新增 `tests/test_priority.py`（14 例）与 `dev/test_priority.py`（Playwright 画布钉：动态端子/加载对位连线/端子增减/真指针拖拽重排+连线迁移/保存→重载往返）；manifest 0.18.1→0.19.0。
 
 ### 0.18.1（2026-12-04）— 家族 R1 修复批 W 腿：tokens 判据字段换读 + 视觉接缝随批清单（WHA-BLUCIAN-134 R1）
 

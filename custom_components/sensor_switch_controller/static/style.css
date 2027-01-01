@@ -386,6 +386,16 @@ details.wha-json pre {
 .parent-drawflow .drawflow .wha-node.cond-not .input_1 {
   background: #64748b;
 }
+/* 优先级合成 (0.19.0): head tint + gate-slate member terminals (every
+   input port index is a live terminal — the head color distinguishes the
+   node from the and/or/not family, the port color carries the gate
+   semantics) */
+.parent-drawflow .drawflow .wha-node.cond-priority .wha-node-head {
+  color: #6d28d9;
+}
+.parent-drawflow .drawflow .wha-node.cond-priority .input {
+  background: #64748b;
+}
 /* logic groups: symmetric mutual exclusion. Wiring the members port
    hides the (unwired) signal port; wiring the signal port hides the
    members port (trigger-logic groups carry no member wires, so the
@@ -427,8 +437,8 @@ details.wha-json pre {
    the 0.16.0 trip leaves need NO exemption — they are plain leaves whose
    only live ports are input_3 (signal origin) + output_1, so the default
    hide already covers them) */
-.parent-drawflow .drawflow .wha-node.cond-node:not(.cond-duration):not(.cond-and):not(.cond-or):not(.cond-not):not(.cond-flag):not(.cond-snapshot):not(.cond-compare):not(.cond-countdown):not(.cond-quota):not(.cond-tally) .input_1,
-.parent-drawflow .drawflow .wha-node.cond-node:not(.cond-duration):not(.cond-and):not(.cond-or):not(.cond-not):not(.cond-flag):not(.cond-snapshot):not(.cond-compare):not(.cond-countdown):not(.cond-quota):not(.cond-tally) .input_2 {
+.parent-drawflow .drawflow .wha-node.cond-node:not(.cond-duration):not(.cond-and):not(.cond-or):not(.cond-not):not(.cond-flag):not(.cond-snapshot):not(.cond-compare):not(.cond-countdown):not(.cond-quota):not(.cond-tally):not(.cond-priority) .input_1,
+.parent-drawflow .drawflow .wha-node.cond-node:not(.cond-duration):not(.cond-and):not(.cond-or):not(.cond-not):not(.cond-flag):not(.cond-snapshot):not(.cond-compare):not(.cond-countdown):not(.cond-quota):not(.cond-tally):not(.cond-priority) .input_2 {
   display: none;
 }
 
@@ -596,3 +606,43 @@ details.wha-json pre {
    toasts fired inside a confirm dialog must read above it; 70 has no
    other collision (1 sticky / 5 zoom-fab / 20 tokens toast / 60 overlay) */
 :host .fx-toast { z-index: 70; }
+
+/* 优先级合成 (0.19.0): node-body ＋/－ strip + terminal rank grips. The
+   grip is the drag handle for terminal re-ranking (pointer capture; its
+   mousedown/touchstart are stopPropagation-fenced in panel.js so the
+   vendor never starts a wire or a node drag from it) */
+.parent-drawflow .drawflow .wha-node .wha-prio-btns {
+  display: inline-flex;
+  gap: 4px;
+  margin-left: 8px;
+}
+.parent-drawflow .drawflow .wha-node .wha-prio-btn {
+  width: 18px;
+  height: 18px;
+  line-height: 1;
+  padding: 0;
+  font-size: 13px;
+  border-radius: 4px;
+  border: 1px solid var(--wha-line, #e0e0e0);
+  background: var(--wha-surface, #fff);
+  color: var(--wha-sub, #666);
+  cursor: pointer;
+}
+.parent-drawflow .drawflow .wha-node .wha-prio-btn:hover {
+  border-color: var(--wha-accent, #03a9f4);
+  color: var(--wha-accent, #03a9f4);
+}
+.parent-drawflow .drawflow .wha-node .wha-prio-grip {
+  /* the shared port label is pointer-events:none (labels must not block
+     the port dot) — the grip IS an interactive control, re-enable it */
+  pointer-events: auto;
+  cursor: grab;
+  font-weight: 700;
+}
+.parent-drawflow .drawflow .wha-node .wha-prio-grip.wha-prio-dragging {
+  cursor: grabbing;
+  color: var(--wha-accent, #03a9f4);
+}
+.parent-drawflow .drawflow .wha-node .input.drop-target {
+  box-shadow: 0 0 0 3px rgba(3, 169, 244, .45);
+}

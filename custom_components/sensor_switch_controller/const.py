@@ -66,6 +66,19 @@ COND_TALLY = "tally"
 COND_AND = "and"
 COND_OR = "or"
 COND_NOT = "not"
+# Priority merge group (0.19.0): members carry NO weights — the list order
+# IS the priority (index 0 = highest). All members evaluate every cycle
+# (no short-circuit, same FOR/duration freshness rule as OR groups); the
+# verdict is the FIRST true member, all-false → False.
+COND_PRIORITY = "priority"
+# Terminal cap of the priority node: the canvas +/− buttons clamp the port
+# count into 2..this and the schema backstops the upper bound (a config
+# with more members would be silently re-derived shorter by the next
+# canvas save — the historical silent-drop class). The lower bound lives on
+# the canvas only: the schema admits fewer members so partially-wired /
+# freshly-drawn nodes stay saveable (same provisional-empty face as the
+# and/or/not groups).
+PRIORITY_MEMBER_MAX = 8
 
 # Stateful step nodes (0.14.0): one step mechanism, three parameterizations.
 # Each kind has a primary gate (rising edge) and the shared reset gate

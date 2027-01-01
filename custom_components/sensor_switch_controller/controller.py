@@ -249,7 +249,11 @@ class ControllerManager:
         # F-120 enabled filter): a disabled trigger never fires, so keeping
         # its group pass-through harms nothing while enabling keeps anchors
         # valid across disable/enable round-trips.
-        gate_types = {"and", "or", "not"}
+        # mirrors the engine's GROUP_TYPES (priority joins in 0.19.0: a
+        # signal-covered priority is a pass-through merger like the other
+        # groups — the canvas offers no signal port on it, hand/API-built
+        # configs may)
+        gate_types = {"and", "or", "not", "priority"}
         self.engine.signal_group_ids = {
             cid
             for trg in self.triggers
